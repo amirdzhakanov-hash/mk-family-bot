@@ -8,7 +8,7 @@
 @media(prefers-color-scheme:dark){:root{--bg:#181815;--card:#25241f;--text:#efece4;--muted:#a39e91;--mine:#2a7d5e;--line:#38362f}}
 *{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
 header,form,#quick{width:100%;max-width:720px;margin:0 auto;padding:12px 16px}
-h1{font-size:18px;margin:0}header p{margin:2px 0 0;color:var(--muted);font-size:14px}
+h1{font-size:18px;margin:0}header p{margin:2px 0 0;color:var(--muted);font-size:14px}a{color:inherit}
 #log{flex:1;overflow-y:auto;width:100%;max-width:720px;margin:0 auto;padding:8px 16px;display:flex;flex-direction:column;gap:8px}
 .m{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);align-self:flex-start}
 .me{background:var(--mine);border-color:var(--mine);color:#fff;align-self:flex-end}.err{color:#b3372b}
@@ -19,7 +19,7 @@ form button{background:var(--mine);border-color:var(--mine);color:#fff}:focus-vi
 </style>
 </head>
 <body>
-<header><h1>MK Family: заказ еды</h1><p>Учебный прототип. Адреса пишите вымышленные, оплата не проводится.</p></header>
+<header><h1>MK Family: заказ еды</h1><p>Учебный прототип. Адреса пишите вымышленные, оплата не проводится. <a href="/operator">Панель ресторана</a></p></header>
 <main id="log" aria-live="polite"></main>
 <div id="quick"></div>
 <form><input id="t" maxlength="600" autocomplete="off" aria-label="Сообщение" placeholder="Хочу что-нибудь азиатское на двоих до 7 000"><button>Отправить</button></form>

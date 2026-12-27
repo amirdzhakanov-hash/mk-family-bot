@@ -1,8 +1,8 @@
-// HTTP-сервер: веб-чат, WhatsApp и страница оператора. Логика диалога целиком в bot.js.
+// HTTP-сервер: веб-чат, WhatsApp и панель ресторана. Логика диалога целиком в bot.js.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { handle, newSession } from './bot.js';
-import { listOrders, saveOrder } from './orders.js';
+import { panel, saveAsk, saveOrder } from './orders.js';
 import { toLocal } from './time.js';
 import { createWhatsApp, sameSecret } from './whatsapp.js';
 
@@ -18,7 +18,7 @@ function talk(user, text) {
   const s = old && now - old.at < FORGET_AFTER ? old.s : newSession();
   sessions.delete(user); sessions.set(user, { s, at: now }); // самый свежий — в конец
   if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
-  return handle(s, text, now, (order) => saveOrder(order, user));
+  return handle(s, text, now, (order) => saveOrder(order, user), (kind, what) => saveAsk(kind, what, user));
 }
 const wa = createWhatsApp(talk);
 
@@ -39,7 +39,10 @@ const server = createServer(async (req, res) => {
     if (route === 'GET /') return send(200, 'text/html', chatPage);
     if (route === 'GET /operator') return send(200, 'text/html', operatorPage);
     if (route === 'GET /health') return json(200, { ok: true });
-    if (route === 'GET /api/orders') return sameSecret(req.headers['x-operator-key'], KEY) ? json(200, listOrders()) : json(403, { error: 'Неверный ключ оператора' });
+    if (route === 'GET /api/panel') {
+      const key = req.headers['x-operator-key'], full = sameSecret(key, KEY);
+      return key && !full ? json(403, { error: 'Неверный ключ оператора' }) : json(200, panel(full));
+    }
     if (route === 'GET /whatsapp/meta') return pass(wa.metaVerify(searchParams));
     if (route === 'POST /whatsapp/meta') return pass(wa.meta(await readBody(req, 3e6), req.headers['x-hub-signature-256']));
     if (route === 'POST /whatsapp/twilio') return pass(wa.twilio(await readBody(req, 1e5), req.headers['x-twilio-signature'], req.url));
@@ -59,5 +62,5 @@ const server = createServer(async (req, res) => {
 const port = Number(process.env.PORT) || 3000;
 server.listen(port, () => {
   const url = wa.publicUrl || `http://localhost:${port}`, state = (on, path) => (on ? `${url}${path}` : 'выключен');
-  console.log(`Веб-чат: ${url}\nОператор: ${KEY ? `${url}/operator` : 'выключен, задайте OPERATOR_KEY'}\nWhatsApp Meta: ${state(wa.metaOn, '/whatsapp/meta')}\nWhatsApp Twilio: ${state(wa.twilioOn, '/whatsapp/twilio')}`);
+  console.log(`Веб-чат: ${url}\nПанель: ${url}/operator${KEY ? '' : ' (адреса и вопросы гостей откроет ключ OPERATOR_KEY)'}\nWhatsApp Meta: ${state(wa.metaOn, '/whatsapp/meta')}\nWhatsApp Twilio: ${state(wa.twilioOn, '/whatsapp/twilio')}`);
 });

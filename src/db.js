@@ -1,9 +1,13 @@
 // База меню: единственный источник блюд, цен и часов работы.
 import { readFileSync } from 'node:fs';
 import { norm, stem } from './text.js';
+import { numerals } from './numbers.js';
 
 const raw = JSON.parse(readFileSync(new URL('../data/menu.json', import.meta.url), 'utf8').replace(/^\uFEFF/, ''));
 export const delivery = raw.delivery;
+
+/** Вид текста, в котором сравниваем просьбу гостя и названия: «Том-ям» = «том ям». */
+export const plain = (s, lang, pending) => norm(numerals(s, lang, pending)).replace(/(?<=[a-zа-я])-(?=[a-zа-я])/g, ' ');
 
 const hm = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 export const restaurants = raw.restaurants.map((r) => ({
@@ -47,10 +51,12 @@ function servesOf(x, role) {
   const n = norm(x.name);
   if (/на одного|1 персон/.test(n)) return 1;
   if (/двоих|на 2 персон|дуэт|свидание/.test(n)) return 2;
-  if (/3-4х/.test(n)) return 3;
-  if (/на 4х|от 4 человек/.test(n)) return 4;
+  if (/3-4х|на 4х|от 4 человек/.test(n)) return 4;
+  const said = ` ${norm(x.description)}`.match(/ на (?:компанию )?(?:\d-)?(\d) (?:чел|персон)| ассорти на (двоих)/) ?? norm(x.description).match(/на компанию \d-(\d) чел/); // «Рассчитан на 6-8 человек»
+  if (said) return +(said[1] ?? 2);
   if (role === 'group' || /компани/.test(n)) return null;
   if (role === 'combo') return /×2/.test(x.composition) ? 2 : 1;
+  if (role === 'drink' && x.volume_ml >= 700) return Math.floor(x.volume_ml / 250); // чайник и литр лимонада — не на одного
   return 1;
 }
 
@@ -60,6 +66,7 @@ const PROTEINS = {
 };
 const proteinsIn = (t) => Object.keys(PROTEINS).filter((p) => PROTEINS[p].test(t));
 
+const sizeOf = (portion) => { const m = String(portion ?? '').match(/^(\d+(?:[.,]\d+)?) ?(л?)/); return m ? parseFloat(m[1].replace(',', '.')) * (m[2] ? 1000 : 1) : null; }; // «1 литр» — 1000 мл
 export const menu = raw.menu.map((x) => {
   const n = norm(x.name);
   const text = norm(`${x.name} ${x.description} ${x.composition}`);
@@ -69,18 +76,29 @@ export const menu = raw.menu.map((x) => {
   return {
     id: x.id, rest: x.restaurant, category: x.category, price: x.price_kzt, portion: x.portion,
     name: caps ? x.name[0] + x.name.slice(1).toLowerCase() : x.name.trim(),
-    role, serves: servesOf(x, role), text, description: x.description,
+    key: plain(x.name), base: plain(x.name).replace(/ [sml]$/, ''), role, serves: servesOf(x, role), text, description: x.description,
     // Чего нет в названии, но гость так скажет: «Филадельфия» — это ролл, «Шашлык на двоих» — комбо
-    alias: [/^(Роллы|Японская)/.test(x.category) && !/онигири/i.test(x.name) && 'ролл', x.category === 'Комбо' && 'комб'].filter(Boolean),
+    alias: [/^(Роллы|Японская)/.test(x.category) && !/онигири/i.test(x.name) && 'ролл', x.category === 'Комбо' && 'комб', /супчик/i.test(x.name) && 'суп', (x.category === 'Воккер' || /wok/i.test(x.name)) && 'воккер', ...(role === 'bread' ? ['хлеб', 'нан'] : [])].filter(Boolean),
     nameStems: n.split(/[^a-zа-я0-9]+/).filter(Boolean).map(stem),
     textStems: text.split(/[^a-zа-я0-9]+/).filter(Boolean).map(stem),
     proteins: inName.length ? inName : [...new Set([...inDesc, ...proteinsIn(norm(x.composition)), x.main_protein_auto].filter(Boolean))],
-    spicy: x.spiciness === 'острое',
+    composition: x.composition, grams: x.weight_g || null, size: x.weight_g || sizeOf(x.portion), spicy: x.spiciness === 'острое',
     servedSpicy: x.spiciness !== 'острое' && /острым перцем/.test(x.spiciness_note),
     noInfo: !x.description && !x.composition,
     // Название говорит одно мясо, описание другое: такое уточняет оператор.
     mismatch: inName.length > 0 && inDesc.length > 0 && !inName.some((p) => inDesc.includes(p)),
   };
 });
+const BESIDE = /(?:(?<![а-я])к|дополняет|оттеняют|спутник) (?:любому )?(?:мясн|мясу|шашлыка)[^.]*|без которого плов не плов/g; // «гарнир к мясным блюдам» — в самом гарнире мяса нет
+// Набор состоит из блюд того же ресторана: ограничения проверяем и по их описаниям («плов» в комбо — это мясо)
+for (const x of menu) {
+  const inside = new Set(norm(x.composition).split(/[^a-zа-я0-9]+/).map(stem));
+  x.facts = [x, ...menu.filter((y) => x.composition && y.rest === x.rest && !y.composition && y.nameStems.every((s) => inside.has(s)))].map((y) => y.text.replace(BESIDE, '')).join(' ');
+}
+// Одно блюдо в разных порциях: «Капучино S» и «Капучино L», пахлава 100 и 500 г
+for (const x of menu) {
+  const kin = menu.filter((y) => y.rest === x.rest && y.base === x.base).map((y) => y.size);
+  if (Math.min(...kin) < Math.max(...kin)) x.fit = x.size === Math.max(...kin) ? 'big' : 'small';
+}
 export const byId = new Map(menu.map((x) => [x.id, x]));
 export const restByName = new Map(restaurants.map((r) => [r.name, r]));

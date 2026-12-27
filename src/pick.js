@@ -1,7 +1,7 @@
 // Выбор ресторана и блюд. Считает только код и только по базе.
-import { menu, restaurants } from './db.js';
+import { byId, menu } from './db.js';
 import { EXCLUDE, stemHit } from './parse.js';
-import { canServe, servesNow, earliest } from './time.js';
+import { earliest, takes } from './time.js';
 
 // Кухня -> рестораны по порядку пригодности и категории/названия, которые к ней относятся.
 const CUISINES = {
@@ -25,13 +25,19 @@ export const sum = (items) => items.reduce((s, i) => s + i.x.price * i.qty, 0);
 export function allowed(x, want) {
   if (want.spicy === false && x.spicy) return false;
   if (want.exclude?.length && x.noInfo && x.role !== 'drink') return false;
-  return !(want.exclude || []).some((k) => EXCLUDE[k].hit.test(x.text));
+  return !(want.exclude || []).some((k) => EXCLUDE[k].hit.test(x.facts));
 }
-const ofCuisine = (x, want) => {
-  const f = want.cuisine && CUISINES[want.cuisine].find(([r]) => r === x.rest)?.[1];
-  return !f || f.test(x.category) || (!f.source.startsWith('^(?!') && f.test(x.name));
-};
-const pool = (rest, want) => menu.filter((x) => x.rest === rest && allowed(x, want) && !x.mismatch && (SIDES.has(x.role) || ofCuisine(x, want)));
+/** «Двое не едят мясо»: пожелания с ограничением этих гостей. */
+export const limited = (want, key) => (key === 'spicy' ? { ...want, spicy: false } : { ...want, exclude: [...(want.exclude || []), key] });
+/** Пожелания с ограничениями всех сразу: такое блюдо подойдёт каждому за столом. */
+const forAll = (want) => (want.some || []).reduce((w, { key }) => limited(w, key), want);
+export const COMPANY = 5; // с этого числа гостей считаем вес и цену на человека
+const rule = (x, cuisine) => CUISINES[cuisine]?.find(([r]) => r === x.rest)?.[1];
+const fits = (x, f) => f.test(x.category) || (!f.source.startsWith('^(?!') && f.test(x.name));
+const ofCuisine = (x, want) => { const f = rule(x, want.cuisine); return !f || fits(x, f); };
+const house = (x) => { const c = Object.keys(CUISINES).find((k) => CUISINES[k][0][0] === x.rest); return !c || fits(x, rule(x, c)); }; // то, за чем идут в этот ресторан: в AFSONA плов, а не бургер
+const unwanted = (x, want) => (want.not || []).some((c) => { const f = rule(x, c); return f && fits(x, f); });
+const pool = (rest, want) => menu.filter((x) => x.rest === rest && allowed(x, want) && !x.mismatch && !unwanted(x, want) && (SIDES.has(x.role) || ofCuisine(x, want)));
 
 function mainsFor(rest, want) {
   const all = pool(rest, want);
@@ -45,68 +51,101 @@ function mainsFor(rest, want) {
   return hot.length ? hot : mains;
 }
 
+/** Чем накормить гостей с ограничением: второе, а если в ресторане такого нет — суп, салат или гарнир. */
+function mainsForSome(rest, want, key) {
+  const w = limited(want, key), mains = mainsFor(rest, w);
+  return (mains.length ? mains : pool(rest, w).filter((x) => /soup|salad|side/.test(x.role) && x.grams >= 200)).sort((a, b) => a.price - b.price);
+}
+
+/** Гость с ограничением за столом, где все заказали x: то же блюдо, если подходит, иначе близкое по цене и не дороже cap. */
+export function insteadFor(x, want, key, cap = Infinity) {
+  const { exclude, some, people, budget } = want, w = { exclude, some, people, budget };
+  return allowed(x, limited(w, key)) ? x : mainsForSome(x.rest, w, key).sort((a, b) => (a.price > cap) - (b.price > cap) || Math.abs(a.price - x.price) - Math.abs(b.price - x.price))[0];
+}
+
 /** Набор на want.people гостей: каждому своё блюдо, затем общие закуски, пока позволяет бюджет. */
-export function buildSet(rest, want, variant = 0) {
+export function buildSet(rest, want, variant = 0, light = false) {
   const n = want.people || 1, B = want.budget ?? Infinity;
-  const all = pool(rest, want), mains = mainsFor(rest, want);
+  const all = pool(rest, want), cheapFirst = (a, b) => a.price - b.price;
+  let mains = mainsFor(rest, want).sort(cheapFirst);
   if (!mains.length) return null;
+  // Компании советуем фирменное и сытное, а маленькие порции — если на сытные не хватает денег
+  const hearty = n >= COMPANY && !want.kind && !light ? mains.filter((x) => house(x) && (x.grams ?? 250) >= 250) : [];
+  if (hearty.length >= 4) mains = hearty;
   const drink = Math.min(...all.filter((x) => x.role === 'drink').map((x) => x.price), 1000);
 
   // Готовый набор ресторана на столько же человек — второй вариант
-  if (variant === 1 && !want.kind) {
+  if (variant === 1 && !want.kind && !want.some?.length) {
     const ready = all.filter((x) => (x.role === 'combo' || x.role === 'group') && x.serves && n % x.serves === 0 && (x.serves > 1 || n === 1) && x.price * (n / x.serves) <= B)
       .sort((a, b) => b.serves - a.serves || b.price - a.price)[0];
     if (ready) return done(rest, [{ x: ready, qty: n / ready.serves }], B);
   }
 
-  const kid = want.kids && n > 1 && !want.kind ? all.filter((x) => x.role === 'kids' && x.price <= B / n).sort((a, b) => a.price - b.price)[0] : null;
-  const adults = n - (kid ? 1 : 0);
-  const prices = mains.map((x) => x.price).sort((a, b) => a - b);
+  const small = want.kids && (n > 1 || want.kids > 1) && !want.kind ? all.filter((x) => x.role === 'kids' && x.price <= B / n).sort(cheapFirst).slice(0, want.kids > 2 ? 2 : 1) : [];
+  const kids = small.length ? Math.min(want.kids, n) : 0; // «с ребёнком» — одна детская порция
+  const prices = mains.map((x) => x.price);
   const target = B === Infinity ? prices[Math.floor(prices.length / 2)] : Math.min((B / n) * 0.8, prices[Math.floor(prices.length * 0.8)]);
-  const sorted = [...mains].sort((a, b) => Math.abs(a.price - target) - Math.abs(b.price - target) || a.id.localeCompare(b.id));
-  const kinds = Math.min(adults, n >= 8 ? 4 : 3);
+  const nearest = (list) => [...list].sort((a, b) => Math.abs(a.price - target) - Math.abs(b.price - target) || a.id.localeCompare(b.id));
+  const kinds = Math.min(n - kids, n >= 8 ? 4 : 3);
   const chosen = [], heads = new Set();
   let skip = variant * kinds;
-  for (const x of sorted) {
+  for (const x of nearest(mains)) {
     const key = x.nameStems.filter((s) => s.length >= 4);
     if (key.some((s) => heads.has(s))) continue; // не два рамена и не трое мантов подряд
     key.forEach((s) => heads.add(s));
     if (skip-- > 0) continue;
     chosen.push(x); if (chosen.length === kinds) break;
   }
-  if (!chosen.length) return variant ? buildSet(rest, want, 0) : null;
-  const items = chosen.map((x, i) => ({ x, qty: Math.floor(adults / chosen.length) + (i < adults % chosen.length ? 1 : 0) }));
-  if (kid) items.push({ x: kid, qty: 1 });
+  if (!chosen.length && n > kids) return variant ? buildSet(rest, want, 0, light) : null;
+
+  // Гостям с ограничением нужны свои порции, если выбранное им не подходит
+  let others = n - kids;
+  const own = [];
+  for (const { n: k, key } of want.some || []) {
+    const ok = (x) => allowed(x, limited(want, key));
+    if (chosen.filter(ok).length * Math.floor(others / chosen.length) >= k) continue;
+    const list = mainsForSome(rest, want, key);
+    if (!list.length) return null;
+    own.push(...split(nearest(list).slice(0, k >= 4 ? 2 : 1), k).map((i) => ({ ...i, list })));
+    others -= k;
+  }
+  const items = split(chosen, Math.max(0, others)).map((i) => ({ ...i, list: mains }));
+  const put = (i) => { const same = items.find((o) => o.x === i.x); if (!same) items.push(i); else { same.qty += i.qty; if (i.list.length < same.list.length) same.list = i.list; } };
+  own.forEach(put);
+  items.push(...split(small, kids));
 
   // Не влезли в бюджет: меняем самое дорогое на более дешёвое
-  const cheap = [...mains].sort((a, b) => a.price - b.price);
   while (sum(items) > B) {
-    const big = items.filter((i) => i.x.price > cheap[0].price && i.x !== kid).sort((a, b) => b.x.price - a.x.price)[0];
-    if (!big) return null;
-    const next = cheap.filter((x) => x.price < big.x.price && !items.some((i) => i.x === x)).at(-1) ?? cheap[0];
-    const same = items.find((i) => i !== big && i.x === next);
-    if (same) { same.qty += big.qty; items.splice(items.indexOf(big), 1); } else big.x = next;
+    const big = items.filter((i) => i.list && i.x.price > i.list[0].price).sort((a, b) => b.x.price - a.x.price)[0];
+    if (!big) return mains === hearty ? buildSet(rest, want, variant, true) : null;
+    items.splice(items.indexOf(big), 1);
+    put({ ...big, x: big.list.filter((x) => x.price < big.x.price && !items.some((i) => i.x === x)).at(-1) ?? big.list[0] });
   }
 
   // Общие закуски: оставляем место под напиток
   if (!want.kind && (B !== Infinity || n >= 3)) {
-    const room = () => (B === Infinity ? Infinity : B - drink) - sum(items);
-    const max = B === Infinity ? 1 : Math.max(1, Math.ceil(n / 2));
+    const room = () => (B === Infinity ? Infinity : B - drink * Math.ceil(n / 4)) - sum(items), everyone = forAll(want);
+    const max = Math.ceil(n / (B === Infinity ? 4 : 2));
     const byRole = ['salad', 'side', 'snack', 'bakery', 'bread'];
-    for (let i = 0, tries = 0; i < max && tries < byRole.length * 3; tries++) {
-      const role = byRole[tries % byRole.length];
-      const s = all.filter((x) => x.role === role && x.price <= Math.min(room(), target * 1.2) && !items.some((it) => it.x === x)).sort((a, b) => b.price - a.price)[0];
-      if (s) { items.push({ x: s, qty: 1 }); i++; }
+    const shared = {};
+    for (let i = 0, tries = 0; i < max && tries < byRole.length * max; tries++) {
+      const role = byRole[tries % byRole.length], left = room();
+      if (shared[role]) { if (shared[role].x.price <= left) { shared[role].qty++; i++; } continue; }
+      const s = all.filter((x) => x.role === role && allowed(x, everyone) && x.price <= Math.min(left, target * 1.2) && !items.some((it) => it.x === x)).sort((a, b) => b.price - a.price)[0];
+      if (s) { items.push(shared[role] = { x: s, qty: 1 }); i++; }
     }
   }
   return done(rest, items, B);
 }
-const done = (rest, items, B) => ({ rest, items: items.map((i) => ({ id: i.x.id, qty: i.qty })), total: sum(items), fits: sum(items) <= B });
+/** Делит k порций поровну между блюдами. */
+const split = (list, k) => list.map((x, i) => ({ x, qty: Math.floor(k / list.length) + (i < k % list.length ? 1 : 0) })).filter((i) => i.qty);
+const done = (rest, items, B) => ({ rest, items: items.map((i) => ({ id: i.x.id, qty: i.qty, })), total: sum(items), fits: sum(items) <= B });
 
 /** Самый дешёвый способ накормить n человек, когда бюджет нереальный. */
 export function cheapest(want, now) {
   let best = null;
-  const all = rank(want), open = all.filter((r) => servesNow(r, want.mode, now));
+  want = forAll(want);
+  const all = rank(want), open = all.filter((r) => takes(r, want.mode, want, now));
   for (const r of open.length ? open : all) {
     const x = mainsFor(r, want).sort((a, b) => a.price - b.price)[0];
     if (x && (!best || x.price < best.price)) best = x;
@@ -116,6 +155,8 @@ export function cheapest(want, now) {
 
 /** Рестораны, подходящие гостю, лучшие первыми. */
 export function rank(want) {
+  if (want.not?.length) return rank({ ...want, not: null }).filter((r) => !want.not.some((c) => CUISINES[c][0][0] === r)); // главный ресторан этой кухни
+  if (want.skip?.length) return rank({ ...want, skip: null }).filter((r) => !want.skip.includes(r)); // «другой ресторан»
   if (want.rest) return [want.rest];
   if (want.cuisine) return CUISINES[want.cuisine].map(([r]) => r);
   if (want.kind && KINDS[want.kind]) return KINDS[want.kind];
@@ -126,27 +167,31 @@ export function rank(want) {
 
 /** До двух вариантов из ресторанов, которые успеют к нужному времени. */
 export function suggest(want, now, variant = 0, limit = 2) {
-  const at = want.at;
-  const ready = (r) => (at ? canServe(r, want.mode, at, now) : servesNow(r, want.mode, now));
+  const at = want.at ?? want.from;
+  const ready = (r) => takes(r, want.mode, want, now);
   const all = rank(want), open = all.filter(ready);
   // Без пожеланий по кухне первым предлагаем тот ресторан, что откроется раньше
   const byTime = (l) => (want.rest || want.cuisine ? l : [...l].sort((a, b) => earliest(a, want.mode, now, at) - earliest(b, want.mode, now, at)));
-  const out = [];
-  for (const r of open) { const s = buildSet(r, want, variant); if (s) out.push(s); if (out.length === limit) break; }
-  return { sets: out, closed: byTime(all.filter((r) => !ready(r))), next: (r) => earliest(r, want.mode, now, at) };
+  // Двенадцать одинаковых пиде — не обед для компании: такие наборы в конец
+  const dull = (s) => (want.people >= COMPANY && s.items.filter((i) => byId.get(i.id).role === 'main').length < 3 ? 1 : 0);
+  const sets = open.map((r) => buildSet(r, want, variant)).filter(Boolean).sort((a, b) => dull(a) - dull(b)).slice(0, limit);
+  return { sets, closed: byTime(all.filter((r) => !ready(r))), next: (r) => earliest(r, want.mode, now, at) };
 }
 
 // Где искать блюдо в первую очередь, если гость не назвал ресторан
 const HOME = [[/^(бешбармак|куырдак|сорпа|казы|баурсак)/, 'kazakh'], [/^(плов|лагман|мант|самс|шурп|чучвар)/, 'uzbek'], [/^(донер|дурум|пиде)/, 'turkish'], [/^(ролл|рамен|воккер|сомян|фунчоз|филадельф|удон)/, 'asian'], [/бургер|^пицц/, 'fastfood']];
 
+const WATER = /вода|бонаква|туран|turan/i;
 /** Поиск блюда. full — совпали все слова гостя; near — нашлось только главное слово. */
 export function findDish(line, want, rest) {
   const items = menu.filter((x) => !rest || x.rest === rest);
+  if (line.role) return { full: items.filter((x) => x.role === line.role).sort((a, b) => WATER.test(a.name) - WATER.test(b.name) || a.price - b.price), near: [] }; // «и напиток»
   const inName = (q, x) => x.nameStems.some((s) => stemHit(q, s)) || x.alias.includes(q);
   const inText = (q, x) => inName(q, x) || (!/^\d/.test(q) && x.textStems.some((s) => stemHit(q, s)));
   const words = [...line.stems, ...line.unknown];
   const hits = (x) => line.stems.filter((q) => inName(q, x)).length;
   const exact = (x) => line.stems.filter((q) => x.nameStems.includes(q)).length + (x.nameStems[0] === line.stems[0] || x.alias.includes(line.stems[0]) ? 1 : 0);
+  const said = (x) => (line.words ?? []).filter((q) => x.key.split(' ').includes(q)).length; // «американо» — не «Американ боул»
   const place = (x) => { const i = order.indexOf(x.rest); return i < 0 ? 99 : i; };
   const head = line.head ?? (line.unknown.length ? null : line.stems[0]), n = want.people || 1;
   const home = HOME.find(([r]) => line.stems.some((q) => r.test(q)))?.[1];
@@ -154,10 +199,13 @@ export function findDish(line, want, rest) {
   // Наборы и блюда на компанию — только если их просили или они ровно на столько гостей
   const set = (x) => (x.role === 'combo' || x.role === 'group') && !line.stems.includes('комб') && x.serves !== n ? 1 : 0;
   const fit = (x) => (line.stems.includes('комб') && x.serves === n ? 0 : 1);
-  const sort = (a, b) => set(a) - set(b) || fit(a) - fit(b) || hits(b) - hits(a) || (a.role === 'kids') - (b.role === 'kids') || (home ? place(a) - place(b) || exact(b) - exact(a) : exact(b) - exact(a) || place(a) - place(b)) || a.mismatch - b.mismatch || a.price - b.price;
-  const full = head ? items.filter((x) => inName(head, x) && words.every((q) => inText(q, x))).sort(sort) : [];
-  if (full.length) return { full, near: [] };
-  return { full: [], near: head ? items.filter((x) => inName(head, x)).sort((a, b) => a.price - b.price) : [] };
+  const exact1 = (x) => x.key === line.name || !!line.same?.includes?.(x.id); // гость назвал блюдо целиком: «донер из говядины» — это не «Донер бокс из говядины»
+  const sized = (x) => (line.size ? +(x.size === line.size || x.fit === line.size) : 0); // «пахлава 500 г», «большой капучино»
+  const plate = (x) => (/^(кури|чикен|говяд|телят|баран|конин|мяс|рыб)/.test(head) && line.stems.length === 1 && x.role !== 'main' ? 1 : 0); // «курицу» — второе, а не бульон
+  const sort = (a, b) => exact1(b) - exact1(a) || sized(b) - sized(a) || set(a) - set(b) || plate(a) - plate(b) || fit(a) - fit(b) || hits(b) - hits(a) || (a.role === 'kids') - (b.role === 'kids') || (home ? place(a) - place(b) || exact(b) - exact(a) : exact(b) - exact(a) || said(b) - said(a) || place(a) - place(b)) || a.mismatch - b.mismatch || a.price - b.price;
+  const full = head ? items.filter((x) => exact1(x) || (inName(head, x) && words.every((q) => inText(q, x)))).sort(sort) : [];
+  if (full.length) return { full, near: [], whole: exact1(full[0]), inName: full.some((x) => words.every((q) => inName(q, x))) };
+  return { full: [], near: head ? items.filter((x) => inName(head, x)).sort((a, b) => (a.role === 'kids') - (b.role === 'kids') || (b.nameStems[0] === head) - (a.nameStems[0] === head) || a.mismatch - b.mismatch || a.price - b.price) : [] };
 }
 
 // Что предложить к заказу
@@ -173,7 +221,7 @@ const PAIR = [
 export function upsell(cart, want, order, freeFrom) {
   const have = cart.items.map((i) => ({ x: menu.find((m) => m.id === i.id), qty: i.qty }));
   const total = sum(have), left = (want.budget ?? Infinity) - total, n = want.people || 1;
-  const safe = { ...want, spicy: want.spicy ?? false };
+  const safe = { ...forAll(want), spicy: want.spicy ?? false };
   const pool = menu.filter((x) => x.rest === cart.rest && allowed(x, safe) && !have.some((h) => h.x.id === x.id));
   const gap = order.mode === 'delivery' ? freeFrom - total : 0;
   const roles = ['drink', 'dessert', 'salad', 'side', 'snack'].filter((r) => r === 'drink' ? !have.some((h) => h.x.role === 'drink') : true);
@@ -190,7 +238,7 @@ export function upsell(cart, want, order, freeFrom) {
   for (const role of roles) {
     const c = pool.filter((x) => x.role === role).sort((a, b) => pref(a) - pref(b) || a.price - b.price);
     const x = c.find((y) => y.price <= left && (role !== 'drink' || pref(y) < 9)) ?? c.find((y) => y.price <= left);
-    if (x) return { id: x.id, qty: role === 'drink' && n === 2 && x.price * 2 <= left && !/литр|1 ?л|800/i.test(x.portion) ? 2 : 1, over: 0 };
+    if (x) return { id: x.id, qty: role === 'drink' ? Math.min(/литр|1 ?л|800/i.test(x.portion) ? Math.ceil(n / 4) : n, Math.max(1, Math.floor(left / x.price))) : 1, over: 0 }; // литр на четверых, маленький напиток каждому
   }
   const any = pool.filter((x) => x.role !== 'sauce').sort((a, b) => a.price - b.price)[0];
   return any ? { id: any.id, qty: 1, over: Math.max(0, any.price - left) } : null;
