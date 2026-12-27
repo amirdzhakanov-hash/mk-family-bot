@@ -11,6 +11,16 @@ const go = (before, ...messages) => {
   return { r, c, s: c.s, o: c.s.order, cart: (c.s.cart?.items ?? []).map((i) => `${i.qty}×${byId.get(i.id).name}`).join(', ') };
 };
 
+test('первый ответ: приветствие один раз, в начале и на языке гостя', () => {
+  assert.match(go([], 'привет').r, /^Здравствуйте! 👋 Рад[^]*Қазақша/); assert.match(go([], 'сәлем').r, /^Сәлеметсіз бе! 👋[^]*по-русски/);
+  assert.match(go([], 'Сәлем! Хочу что-нибудь азиатское, нас двое, до 7 000 ₸').r, /^Здравствуйте!\n\nСоветую Wok Point/);
+  const late = go([], 'мне бы к 15:30'); assert.match(late.r, /^Здравствуйте! 👋/); assert.equal(late.r.match(/Здравствуйте/g).length, 1);
+  assert.doesNotMatch(go(CART, 'да').r, /Здравствуйте/);
+  for (const m of ['азиатское на двоих до 7 000', 'екі адамға азия тағамы, 7 мыңға дейін']) { const t = go([], m); assert.equal(t.s.want.budget, 7000, m); assert.ok(t.cart, m); } // примеры из приветствия работают
+  const web = chat(); web.s.greeted = true; assert.match(web.send('привет'), /^Здравствуйте! 😊\n\nЧто хочется/); // страница веб-чата уже поздоровалась
+  for (const m of ['привезли холодное', 'тамақ келмеді']) { const t = go([], m); assert.doesNotMatch(t.r, /👋/, m); assert.match(t.r, /оператор/, m); }
+});
+
 test('после отправки слово «новый» не теряет отмену и вопрос о заказе', () => {
   for (const m of ['отмените мой новый заказ', 'где мой новый заказ?', 'это не новый заказ, хочу отменить']) assert.match(go(SENT, m).r, /№ 1/, m);
 });

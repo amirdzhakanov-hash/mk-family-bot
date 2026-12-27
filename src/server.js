@@ -15,7 +15,7 @@ const sessions = new Map();
 /** Общий вход для всех каналов. Через три часа тишины разговор начинается заново. */
 function talk(user, text) {
   const now = toLocal(new Date()), old = sessions.get(user);
-  const s = old && now - old.at < FORGET_AFTER ? old.s : newSession();
+  const s = old && now - old.at < FORGET_AFTER ? old.s : { ...newSession(), greeted: user.startsWith('web:') }; // страница веб-чата уже поздоровалась
   sessions.delete(user); sessions.set(user, { s, at: now }); // самый свежий — в конец
   if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
   return handle(s, text, now, (order) => saveOrder(order, user), (kind, what) => saveAsk(kind, what, user));

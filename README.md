@@ -42,17 +42,17 @@ npm start
 ## Подключение WhatsApp: тестовый номер Meta
 
 1. На https://developers.facebook.com создайте приложение со сценарием «Connect with customers through WhatsApp».
-2. В разделе WhatsApp > API Setup получите тестовый номер. Добавьте свой номер в поле To и подтвердите его кодом. Таких номеров может быть до пяти.
-3. Соберите ключи:
+2. Нажмите Start using the API. На странице API Setup появится тестовый номер. Добавьте свой номер в поле To и подтвердите его кодом. Таких номеров может быть до пяти.
+3. Соберите ключи и впишите их в локальный `.env`:
    - `WA_TOKEN`: ключ системного пользователя (Business settings > System users > Generate token) с правами `whatsapp_business_messaging`, `whatsapp_business_management` и `business_management`. Временный ключ со страницы API Setup перестаёт работать через несколько часов.
    - `WA_APP_SECRET`: App settings > Basic > App secret.
    - `WA_VERIFY_TOKEN`: придумайте любую строку.
-   - `WA_ACCOUNT_ID`: WhatsApp Business Account ID со страницы API Setup.
-4. Разместите бота на Render (раздел ниже) и добавьте там в Environment ключи `WA_TOKEN`, `WA_APP_SECRET` и `WA_VERIFY_TOKEN`.
-5. В WhatsApp > Configuration укажите адрес `https://mk-family-bot.onrender.com/whatsapp/meta` и тот же `WA_VERIFY_TOKEN`, затем подпишитесь на поле `messages`.
-6. Впишите `WA_TOKEN` и `WA_ACCOUNT_ID` в локальный `.env` и выполните `npm run wa:check`: команда проверит ключ и подпишет приложение на сообщения.
+   - `WA_ACCOUNT_ID`: WhatsApp Business Account ID (Messaging account ID) со страницы API Setup.
+4. Разместите бота на Render (раздел ниже), добавьте там в Environment ключи `WA_TOKEN`, `WA_APP_SECRET` и `WA_VERIFY_TOKEN` и нажмите Save and deploy.
+5. Выполните `npm run wa:check`. Команда проверит ключи у Meta и на Render, подпишет приложение на сообщения и сообщит Meta адрес бота. Если Meta не примет адрес через API, укажите его в Use cases > Customize > Configuration: Callback URL `https://mk-family-bot.onrender.com/whatsapp/meta` и тот же `WA_VERIFY_TOKEN`, затем включите поле `messages`.
+6. Опубликуйте приложение: в App settings > Basic добавьте иконку и ссылку на [политику конфиденциальности](https://github.com/amirdzhakanov-hash/mk-family-bot/blob/main/PRIVACY.md), она же подходит для удаления данных. Затем нажмите Publish. Пока приложение не опубликовано, Meta присылает не все уведомления.
 
-Если бот молчит, посмотрите логи на Render: там будет код ошибки Meta. Проверьте также, что приложение переведено в режим Live.
+Если бот молчит, снова выполните `npm run wa:check` и посмотрите логи на Render: там будет код ошибки Meta.
 
 ## Подключение WhatsApp: песочница Twilio
 
@@ -119,7 +119,7 @@ npm start
 
 ## Данные гостей
 
-Номер телефона не сохраняется: в диалогах и заказах только его необратимый код. Если гость сам впишет телефон в адрес или вопрос, бот заменит его на «[номер скрыт]». Сообщения без подписи Meta или Twilio бот не принимает.
+Номер телефона не сохраняется: в диалогах и заказах только его необратимый код. Если гость сам впишет телефон в адрес или вопрос, бот заменит его на «[номер скрыт]». Сообщения без подписи Meta или Twilio бот не принимает. Подробнее: [политика конфиденциальности](PRIVACY.md).
 
 ## Ограничения
 

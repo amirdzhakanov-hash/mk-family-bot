@@ -57,14 +57,19 @@ const TOOK_BACK = /(?<![а-я])не (?:убери|убирай|удаляй) о�
 const KID_MILD = /(?<![а-я])(?:ребенк|дет(?:ям|ей|и)(?![а-я]))[а-я]*(?: [а-я]+){0,2} (?:нельзя остр|не ?остр|без остр)|(?:не ?|без |нельзя )остр[а-я]* (?:для )?(?:ребенк|дет(?:ям|ей))|(?<![а-я])бала[а-я]* ащы (?:емес|болма|берме|салма)/;
 const MY_ORDER = /(?<![а-я])(?:где|кайда) (?:мой |наш )?(?:заказ(?!а[тнм]|ыв)|курьер)|(?:заказ(?!а[тнм]|ыв)|тапсырыс|курьер)[а-я]* (?:[а-я]+ )?(?:где|кайда|кашан)(?![а-я])|(?:заказ(?!а[тнм]|ыв)|тапсырыс)[а-я]* (?:(?:бер|жаса|кыл)(?:ген|ган|д[ыи])|бар еди)/;
 export function handle(s, rawText, now, onOrder, onAsk = () => {}) {
-  const { asks } = s, old = new Set(asks), reply = respond(s, rawText, now, onOrder, onAsk);
+  const { asks, greeted } = s, old = new Set(asks), reply = respond(s, rawText, now, onOrder, onAsk);
   for (const x of asks) if (!old.has(x)) onAsk(...x.split('|'));
-  return reply;
+  s.greeted = true;
+  if (greeted) return reply;
+  // Кто уже сказал, чего хочет, видит короткое приветствие и сразу ответ
+  const say = (ru, kk) => (s.lang === 'kk' ? kk : ru), open = /Что хочется: |Не қалайсыз: /.test(reply);
+  return join(open ? say('Здравствуйте! 👋 Рад, что вы заглянули в MK Family. Помогу выбрать вкусное в 8 ресторанах и оформлю заказ.', 'Сәлеметсіз бе! 👋 MK Family-ге қош келдіңіз! 8 мейрамхананың мәзірінен дәмді тағам таңдап беремін, тапсырысты да рәсімдеймін.') : say('Здравствуйте!', 'Сәлеметсіз бе!'), reply,
+    open && say('Например: «азиатское на двоих до 7 000». Қазақша да жаза аласыз 😊', 'Мысалы: «екі адамға азия тағамы, 7 мыңға дейін». Можно писать и по-русски 😊'));
 }
 
 function respond(s, rawText, now, onOrder, onAsk) {
   let raw = cyrillic(String(rawText ?? '').slice(0, 600).trim());
-  s.lang = detectLang(raw) ?? s.lang;
+  s.lang = detectLang(raw) ?? (/^[^а-я]*(?:салем|саламатсыз[а-я ]*)[^а-я]*$/.test(norm(raw)) ? 'kk' : s.lang); // одно «Сәлем» — по-казахски, «Сәлем! Хочу донер» — по-русски
   const say = (ru, kk) => (s.lang === 'kk' ? kk : ru);
   if (!raw) return say('Напишите, что хотите поесть, и я подберу ресторан и блюда.', 'Не жегіңіз келетінін жазыңыз, мен мейрамхана мен тағам таңдаймын.');
   const original = raw, intent = norm(raw);
@@ -177,8 +182,9 @@ function respond(s, rawText, now, onOrder, onAsk) {
         : say(`Заказ № ${id} у оператора: ${rest}, ${when(time, now, 'ru')}. Ваше сообщение передал ему.`, `№ ${id} тапсырыс операторда: ${rest}, ${when(time, now, 'kk')}. Хабарламаңызды оған жеткіздім.`));
     }
   }
-  if (!s.cart && !s.last && !s.pending && !p.dishes.some((d) => d.head) && /(?<![а-я])(?:заказ(?!а[тнм]|ыв)|тапсырыс|доставк|курьер)/.test(p.text) && (p.cancel || p.kept || MY_ORDER.test(p.text) || (/(?<![а-я])(?:долго|узак)/.test(p.text) || LATE.test(p.text)) && !p.asking)) { // «отмените мой заказ», а в этом чате его не было
-    onAsk('question', raw); s.greeted = true;
+  const upset = LATE.test(p.text) && !p.asking && !/не хватает (?:денег|\d)|чтоб|не опазд|кешикпе/.test(p.text); // «привезли холодное»: не зазываем поесть, а зовём оператора
+  if (!s.cart && !s.last && !s.pending && !p.dishes.some((d) => d.head) && (upset || /(?<![а-я])(?:заказ(?!а[тнм]|ыв)|тапсырыс|доставк|курьер)/.test(p.text)) && (upset || p.cancel || p.kept || MY_ORDER.test(p.text) || (/(?<![а-я])(?:долго|узак)/.test(p.text) || LATE.test(p.text)) && !p.asking)) { // «отмените мой заказ», а в этом чате его не было
+    onAsk('question', raw);
     return join(out, say('Оформленного заказа в этом чате не вижу. Передал ваше сообщение оператору. Чтобы сделать новый заказ, напишите, что хотите поесть.', 'Бұл чатта рәсімделген тапсырыс көрінбейді. Хабарламаңызды операторға жеткіздім. Жаңа тапсырыс үшін не жегіңіз келетінін жазыңыз.'));
   }
   if (p.repeat && !s.cart) {
@@ -263,7 +269,6 @@ function respond(s, rawText, now, onOrder, onAsk) {
   const info = menuInfo(s, p, say, answered);
   if (info != null) { // вопрос о меню заказ не меняет
     for (const k of p.sections ?? []) ask(s, 'wish', SECTIONS[k][0].toLowerCase());
-    s.greeted = true;
     if (p.allergy && p.exclude.length) s.want.exclude = [...new Set([...(s.want.exclude || []), ...p.exclude])];
     if (s.cart) { if (p.yes && s.pending === 'offer') s.accepted = true; return join(out, info, p.offered ? '' : question(s, now, say)); }
     s.look = p.rest; s.pending = 'collect';
@@ -422,7 +427,7 @@ function respond(s, rawText, now, onOrder, onAsk) {
   if (s.last && p.yes && !changed) return join(out, say(`Заказ № ${s.last.id} уже у оператора. Хотите оформить ещё один?`, `№ ${s.last.id} тапсырыс операторда. Тағы біреуін рәсімдейік пе?`));
   if (out.length && answered && !changed) return join(out);
   if (!changed) unknown(s, p, raw, out, onAsk, say);
-  return join(out, collect(s, now, say, p.family || /(?<![а-я])(?:много|компани|толпа|коп(?:пиз)?(?![а-я]))/.test(p.text)));
+  return join(out, collect(s, now, say, p.family || /(?<![а-я])(?:много|компани|толпа|коп(?:пиз)?(?![а-я]))/.test(p.text), p.greeting));
 }
 
 /** «Это свежее?», «а если опоздаете?»: в базе ответа нет, честно говорим об этом и зовём оператора. */
@@ -466,17 +471,14 @@ function answer(s, p, say, out) {
 }
 
 /** Уточняем не больше двух вещей и только один раз. */
-function collect(s, now, say, vague) {
+function collect(s, now, say, vague, hello) {
   const w = s.want;
   const known = w.cuisine || w.kind || w.rest || w.budget || w.people || w.family || w.kids || w.exclude?.length || w.spicy !== undefined || w.any;
   if (!known) {
     s.pending = 'collect';
-    const hi = s.greeted ? '' : say('Здравствуйте! Подберу еду в 8 ресторанах MK Family.', 'Сәлеметсіз бе! MK Family-дің 8 мейрамханасынан тамақ таңдап беремін.');
-    s.greeted = true;
-    return join(hi, say('Что хочется: казахское, узбекское, турецкое, азиатское, европейское, завтрак или кофе? Напишите ещё, на сколько человек и какой бюджет.',
+    return join(hello && s.greeted && say('Здравствуйте! 😊', 'Сәлеметсіз бе! 😊'), say('Что хочется: казахское, узбекское, турецкое, азиатское, европейское, завтрак или кофе? Напишите ещё, на сколько человек и какой бюджет.',
       'Не қалайсыз: қазақ, өзбек, түрік, азия, еуропа тағамы, таңғы ас әлде кофе? Неше адамға және бюджет қандай екенін де жазыңыз.'));
   }
-  s.greeted = true;
   if (s.pending === 'people' && !w.people && vague) return say('Сколько вас? Напишите число, например 4.', 'Нешеусіздер? Санын жазыңыз, мысалы 4.');
   if (!s.asked && !w.kind) {
     s.asked = true;
@@ -542,7 +544,7 @@ function setCart(s, set, special = false) {
   s.cart = { rest: set.rest, items: set.items };
   s.shown.push(setKey(set));
   s.order.branch = undefined;
-  Object.assign(s, { accepted: false, dnShown: false, pending: 'offer', special, asked: true, greeted: true });
+  Object.assign(s, { accepted: false, dnShown: false, pending: 'offer', special, asked: true });
 }
 
 function propose(s, now, say) {
