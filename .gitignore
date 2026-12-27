@@ -1,0 +1,5 @@
+node_modules/
+# Любые файлы с ключами, включая .env.txt из Блокнота
+.env*
+!.env.example
+data/orders.json

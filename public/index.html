@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MK Family: заказ еды</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--text:#22211d;--muted:#6d695f;--mine:#1f6b4f;--line:#e0dacd}
+@media(prefers-color-scheme:dark){:root{--bg:#181815;--card:#25241f;--text:#efece4;--muted:#a39e91;--mine:#2a7d5e;--line:#38362f}}
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+header,form,#quick{width:100%;max-width:720px;margin:0 auto;padding:12px 16px}
+h1{font-size:18px;margin:0}header p{margin:2px 0 0;color:var(--muted);font-size:14px}
+#log{flex:1;overflow-y:auto;width:100%;max-width:720px;margin:0 auto;padding:8px 16px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);align-self:flex-start}
+.me{background:var(--mine);border-color:var(--mine);color:#fff;align-self:flex-end}.err{color:#b3372b}
+#quick{display:flex;gap:8px;flex-wrap:wrap;padding-bottom:0}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 12px;min-height:44px}
+form{display:flex;gap:8px}input{flex:1;min-width:0;font:inherit;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+form button{background:var(--mine);border-color:var(--mine);color:#fff}:focus-visible{outline:2px solid var(--mine);outline-offset:2px}
+</style>
+</head>
+<body>
+<header><h1>MK Family: заказ еды</h1><p>Учебный прототип. Адреса пишите вымышленные, оплата не проводится.</p></header>
+<main id="log" aria-live="polite"></main>
+<div id="quick"></div>
+<form><input id="t" maxlength="600" autocomplete="off" aria-label="Сообщение" placeholder="Хочу что-нибудь азиатское на двоих до 7 000"><button>Отправить</button></form>
+<script>
+const log = document.getElementById('log'), input = document.getElementById('t'), quick = document.getElementById('quick');
+const id = sessionStorage.id ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+const add = (text, cls = '') => { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; log.append(d); log.scrollTop = log.scrollHeight; return d; };
+let busy = false;
+async function send(text) {
+  text = text.trim(); if (!text || busy) return;
+  busy = true; add(text, 'me'); input.value = ''; const wait = add('…');
+  try {
+    const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, text }) });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error);
+    wait.textContent = d.reply;
+  } catch (e) { wait.textContent = 'Нет связи с ботом. Отправьте сообщение ещё раз.'; wait.classList.add('err'); input.value = text; }
+  busy = false; log.scrollTop = log.scrollHeight; input.focus();
+}
+document.querySelector('form').onsubmit = (e) => { e.preventDefault(); send(input.value); };
+for (const q of ['Что-нибудь до 5 000 ₸', 'Бешбармак на двоих', 'Маған екі адамға бірдеңе', 'Начать заново']) { const b = document.createElement('button'); b.textContent = q; b.onclick = () => send(q); quick.append(b); }
+add('Здравствуйте! Подберу еду в 8 ресторанах MK Family и оформлю заказ. Напишите, что хочется, на сколько человек и какой бюджет.\n\nСәлеметсіз бе! Қазақша да жаза аласыз.');
+</script>
+</body>
+</html>

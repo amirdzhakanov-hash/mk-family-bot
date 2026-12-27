@@ -1,0 +1,22 @@
+# Размещение на Render: New > Blueprint, выбрать репозиторий.
+services:
+  - type: web
+    name: mk-family-bot
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: OPERATOR_KEY
+        generateValue: true
+      # Значения Render спросит при создании. В репозиторий их не пишем.
+      - key: WA_TOKEN
+        sync: false
+      - key: WA_APP_SECRET
+        sync: false
+      - key: WA_VERIFY_TOKEN
+        sync: false
