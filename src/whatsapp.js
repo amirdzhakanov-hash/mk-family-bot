@@ -34,9 +34,11 @@ export function split(text, max) {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
-/** Текст и голос из уведомления Meta. Отчёты о доставке (statuses) пропускаем. */
+const metaValues = (body) => (body?.entry ?? []).flatMap((e) => e.changes ?? []).filter((c) => c.field === 'messages').map((c) => c.value);
+
+/** Текст и голос из уведомления Meta. */
 export function metaMessages(body) {
-  return (body?.entry ?? []).flatMap((e) => e.changes ?? []).filter((c) => c.field === 'messages').flatMap(({ value }) =>
+  return metaValues(body).flatMap((value) =>
     (value?.messages ?? []).map((m) => ({
       id: m.id,
       phoneId: value.metadata?.phone_number_id,
@@ -82,6 +84,11 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
   const seen = new Map();
   const remember = (id, value) => { seen.set(id, value); if (seen.size > 2000) seen.delete(seen.keys().next().value); };
 
+  // Журнал для npm run wa:check: время Актобе, вид номера и коды Meta. Самих номеров и текстов здесь нет
+  const events = [];
+  const note = (what) => { events.push(`${new Date(Date.now() + 5 * 36e5).toISOString().slice(11, 19)} ${what}`); if (events.length > 30) events.shift(); };
+  const fail = (what) => { note(what); console.error(`WhatsApp ${what}`); };
+
   async function deliver({ phoneId, to }, body) {
     for (const part of split(body, 4000)) {
       for (let attempt = 1; ; attempt++) {
@@ -91,14 +98,14 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
           const r = await send(`${graph}/${encodeURIComponent(phoneId)}/messages`, {
             method: 'POST', headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' }, body: payload, signal: AbortSignal.timeout(10000),
           });
-          if (r.ok) break;
+          if (r.ok) { note('принял ответ'); break; }
           const { error } = await r.json().catch(() => ({}));
           problem = `код ${error?.code ?? r.status}`;
           // 131030 бывает только у тестового номера: его список получателей хранит +7 701… как 7 8 701…, а сверяет Meta дословно
-          if (error?.code === 131030 && /^7\d{10}$/.test(to.to)) { to = { to: `78${to.to.slice(1)}` }; continue; }
+          if (error?.code === 131030 && /^7\d{10}$/.test(to.to)) { note('не нашёл номер в списке получателей, повторяю с восьмёркой'); to = { to: `78${to.to.slice(1)}` }; continue; }
           if (r.status < 500) attempt = 2; // ошибка в настройках, повтор не поможет
         } catch { problem = 'сеть или таймаут'; }
-        if (attempt >= 2) { console.error(`WhatsApp не принял ответ, ${problem}`); return; }
+        if (attempt >= 2) { fail(`не принял ответ, ${problem}`); return; }
       }
     }
   }
@@ -126,10 +133,12 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
     metaOn, twilioOn, publicUrl,
     idle: () => Promise.all(queue.values()),
 
-    /** Meta проверяет адрес один раз при настройке. */
+    /** Meta проверяет адрес один раз при настройке, а npm run wa:check читает журнал. */
     metaVerify(query) {
       if (!metaOn) return off;
-      return query.get('hub.mode') === 'subscribe' && sameSecret(query.get('hub.verify_token'), WA_VERIFY_TOKEN) ? text(200, query.get('hub.challenge') ?? '') : text(403, 'Неверный проверочный код');
+      const mode = query.get('hub.mode');
+      if (!['subscribe', 'log'].includes(mode) || !sameSecret(query.get('hub.verify_token'), WA_VERIFY_TOKEN)) return text(403, 'Неверный проверочный код');
+      return text(200, mode === 'log' ? events.join('\n') : query.get('hub.challenge') ?? '');
     },
 
     /** Сразу отвечаем 200, а сообщение гостю отправляем отдельным запросом. */
@@ -138,9 +147,13 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
       if (!sameSecret(signature, `sha256=${createHmac('sha256', WA_APP_SECRET).update(raw).digest('hex')}`)) return text(403, 'Неверная подпись');
       let body;
       try { body = JSON.parse(raw); } catch { return text(400, 'Некорректный запрос'); }
+      for (const { status, errors } of metaValues(body).flatMap((v) => v?.statuses ?? [])) {
+        if (status === 'failed') fail(`не доставил ответ, код ${errors?.[0]?.code}`); else note(`ответ: ${status}`);
+      }
       for (const m of metaMessages(body)) {
         if (!m.id || !m.user || !m.phoneId || seen.has(m.id)) continue;
         remember(m.id, true);
+        note(`прислал сообщение, ${m.to.to ? `номер ${m.to.to.slice(0, 2)}…, цифр ${m.to.to.length}` : 'номер скрыт'}`);
         const user = hide(WA_APP_SECRET, m.user);
         const audio = m.audioId && { provider: 'meta', id: m.audioId, phoneId: m.phoneId, graph, auth: 'Bearer ' + WA_TOKEN };
         enqueue(user, async () => deliver(m, await reply(user, m.text, audio)));

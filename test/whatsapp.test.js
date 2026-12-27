@@ -61,6 +61,18 @@ test('Meta: номер +7 из списка тестового номера пр
   console.error = quiet;
 });
 
+test('Meta: журнал показывает, что случилось с ответом, без номера и текста', async () => {
+  const errors = [], quiet = console.error; console.error = (x) => errors.push(x);
+  const { wa } = setup((n) => (n === 1 ? { ok: true } : { ok: false, status: 400, json: async () => ({ error: { code: 131047 } }) }));
+  const log = (token, mode = 'log') => wa.metaVerify(new URLSearchParams({ 'hub.mode': mode, 'hub.verify_token': token }));
+  const status = (s) => Buffer.from(JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { statuses: [s] } }] }] }));
+  for (const raw of [incoming(msg('a', 'плов')), incoming(msg('b', 'чай', { from: undefined, from_user_id: 'KZ.123' })), status({ status: 'delivered' }), status({ status: 'failed', errors: [{ code: 131030 }] })]) { wa.meta(raw, sign(raw)); await wa.idle(); }
+  console.error = quiet;
+  assert.deepEqual(log('verify').body.split('\n').map((x) => x.replace(/^\d\d:\d\d:\d\d /, '')), ['прислал сообщение, номер 77…, цифр 11', 'принял ответ', 'прислал сообщение, номер скрыт', 'не принял ответ, код 131047', 'ответ: delivered', 'не доставил ответ, код 131030']);
+  assert.deepEqual(errors, ['WhatsApp не принял ответ, код 131047', 'WhatsApp не доставил ответ, код 131030']);
+  assert.equal(log('чужой').code, 403); assert.equal(log('verify', 'x').code, 403);
+});
+
 test('Twilio: подпись совпадает с эталонным примером Twilio', () => {
   assert.equal(twilioSignature('12345', 'https://mycompany.com/myapp.php?foo=1&bar=2', { CallSid: 'CA1234567890ABCDE', Caller: '+14158675309', Digits: '1234', From: '+14158675309', To: '+18005551212' }), 'RSOYDt4T1cUTdK1PDd93/VVr8B8=');
 });

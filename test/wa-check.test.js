@@ -34,7 +34,7 @@ async function run({ local = {}, render = KEYS, meta = {} } = {}) {
 
 test('все ключи верны: приложение подписано, Meta получила адрес бота', async () => {
   const { code, text, calls, url } = await run();
-  assert.equal(code, 0, text); assert.match(text, /wa\.me\/15550102030/);
+  assert.equal(code, 0, text); assert.match(text, /wa\.me\/15550102030/); assert.match(text, /сообщений ещё не было/);
   assert.ok(calls.some(([r]) => r === 'POST /900/subscribed_apps'));
   assert.deepEqual(calls.at(-1), ['POST /70/subscriptions', { object: 'whatsapp_business_account', callback_url: `${url}/whatsapp/meta`, verify_token: 'slovo-333', fields: 'messages', access_token: '70|sekret-222' }]);
 });

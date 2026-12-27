@@ -47,6 +47,8 @@ async function checkBot() {
   const signature = `sha256=${createHmac('sha256', secret).update('{}').digest('hex')}`, signed = await ask(webhook, { method: 'POST', body: '{}', headers: { 'X-Hub-Signature-256': signature } });
   if (signed.status !== 200) stop('WA_APP_SECRET на Render отличается от .env.');
   done('На Render те же ключи, бот готов принимать сообщения');
+  const log = await (await ask(`${webhook}?${new URLSearchParams({ 'hub.mode': 'log', 'hub.verify_token': verify })}`)).text();
+  console.log(log ? `  Что было с сообщениями после запуска бота:\n  ${log.replaceAll('\n', '\n  ')}` : '  После запуска бота сообщений ещё не было');
 }
 
 try {
