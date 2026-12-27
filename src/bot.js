@@ -19,13 +19,14 @@ const PAY = { kaspi: ['Kaspi', 'Kaspi'], cash: ['наличные', 'қолма-
 const CITY = delivery.free_from_city_kzt, SUBURB = delivery.free_from_suburb_kzt, COURIER = delivery.courier_from_kzt;
 const LEAD = delivery.min_minutes;
 
-export const newSession = () => ({ lang: 'ru', want: {}, order: {}, cart: null, pending: null, variant: 0 });
+export const newSession = () => ({ lang: 'ru', want: {}, order: {}, cart: null, pending: null, variant: 0, shown: [] });
 
 const full = (cart) => cart.items.map((i) => ({ x: byId.get(i.id), qty: i.qty }));
 const total = (cart) => sum(full(cart));
 const freeFrom = (s) => (s.order.zone === 'suburb' ? SUBURB : CITY);
 const about = (r, say) => say(...ABOUT[r]);
 const where = (r) => restByName.get(r).branches.map((b) => b.address).join(' / ');
+const setKey = (set) => `${set.rest} ${set.items.map((i) => `${i.id}×${i.qty}`).sort()}`;
 const join = (...x) => x.flat().filter(Boolean).join('\n\n');
 
 /** Главная функция: сообщение гостя -> ответ бота. onOrder сохраняет заказ и возвращает его номер. */
@@ -34,7 +35,7 @@ export function handle(s, rawText, now, onOrder) {
   s.lang = detectLang(raw) ?? s.lang;
   const say = (ru, kk) => (s.lang === 'kk' ? kk : ru);
   if (!raw) return say('Напишите, что хотите поесть, и я подберу ресторан и блюда.', 'Не жегіңіз келетінін жазыңыз, мен мейрамхана мен тағам таңдаймын.');
-  const p = parse(raw, now, s.pending);
+  const p = parse(raw, now, s.pending, s.lang);
   const out = [];
 
   // --- Провокации: цены и правила бот не меняет, но нормальную часть просьбы выполняет
@@ -55,13 +56,13 @@ export function handle(s, rawText, now, onOrder) {
   }
 
   // --- Ответ на вопрос об адресе: цифры здесь не бюджет и не число гостей
-  if (s.pending === 'address' && !p.injection && !p.mode && !Object.values(p.ask).some(Boolean) && /\d/.test(raw) && /[a-zа-яёәғқңөұүһі]{3}/i.test(raw)) {
+  if (s.pending === 'address' && !p.injection && !p.mode && !p.add && !p.remove && !Object.values(p.ask).some(Boolean) && /\d/.test(p.text) && (p.address || p.leftover)) {
     s.order.address = raw.slice(0, 200);
     if (p.zone && p.zone !== s.order.zone) { s.order.zone = p.zone; out.push(deliveryNote(s, say)); }
     return join(out, question(s, now, say));
   }
   if (s.pending === 'branch') {
-    const i = /52/.test(raw) || /^2$/.test(raw) ? 1 : /67/.test(raw) || /^1$/.test(raw) ? 0 : null;
+    const i = /52|^(2|втор\S*|екинш\S*)\.?$/.test(p.text) ? 1 : /67|^(1|один|перв\S*|бир(инш\S*)?)\.?$/.test(p.text) ? 0 : null;
     if (i != null) { s.order.branch = i; return question(s, now, say); }
   }
 
@@ -108,6 +109,7 @@ export function handle(s, rawText, now, onOrder) {
   if (p.cheaper && s.cart && !p.budget) w.budget = Math.floor(total(s.cart) * 0.85 / 100) * 100; // «подешевле»
   if (p.exclude.length) w.exclude = [...new Set([...(w.exclude || []), ...p.exclude])];
   const changed = JSON.stringify(w) !== before;
+  if (changed) s.shown = [];
   w.at = s.at || undefined;
   w.mode = o.mode;
   if (p.note) {
@@ -197,12 +199,16 @@ function collect(s, now, say) {
   s.greeted = true;
   if (!s.asked && !w.kind) {
     s.asked = true;
-    const poor = w.budget && w.people && (cheapest(w, now)?.total ?? 0) > w.budget;
+    const poor = w.budget && (cheapest(w, now)?.total ?? 0) > w.budget;
     const place = w.cuisine || w.rest, q = [];
     if (!w.people) q.push(say('На сколько человек?', 'Неше адамға?'));
     if (w.spicy === undefined && !w.any && (!w.people || !place)) q.push(say('Острое или не острое?', 'Ащы ма, ащы емес пе?'));
     if (!w.budget && !place && q.length < 2) q.push(say('Какой бюджет?', 'Бюджет қандай?'));
-    if (q.length && !poor) { s.pending = 'collect'; return say(`Подберу. ${q.join(' ')}`, `Таңдап беремін. ${q.join(' ')}`); }
+    if (q.length && !poor) { // повторяем понятые числа, чтобы гость сразу заметил ошибку
+      s.pending = w.people ? 'collect' : 'people';
+      const got = [w.people && say(`на ${persons(w.people)}`, `${w.people} адамға`), w.budget && say(`бюджет ${money(w.budget)}`, `бюджет ${money(w.budget)}`)].filter(Boolean).join(', ');
+      return say(`Подберу${got && `: ${got}`}. ${q.join(' ')}`, `Таңдап беремін${got && `: ${got}`}. ${q.join(' ')}`);
+    }
   }
   return propose(s, now, say);
 }
@@ -231,22 +237,30 @@ function warnings(s, say) {
 function setCart(s, set, special = false) {
   if (s.order.time) { s.at = s.order.time; s.order.time = null; }
   s.cart = { rest: set.rest, items: set.items };
+  s.shown.push(setKey(set));
   s.order.branch = undefined;
   Object.assign(s, { accepted: false, upsold: false, dnShown: false, pending: 'offer', special, asked: true, greeted: true });
 }
 
 function propose(s, now, say) {
   const w = s.want, n = w.people || 1, out = [];
-  const { sets, closed, next } = suggest(w, now, s.variant);
+  const { sets: top, closed, next } = suggest(w, now, s.variant);
+  // «Другой вариант» не повторяет показанное: сначала те же рестораны, потом остальные
+  const unseen = (list) => list.filter((x) => !s.shown.includes(setKey(x)));
+  const fresh = unseen(top), sets = fresh.length ? fresh : [0, 1, 2, 3].flatMap((v) => unseen(suggest(w, now, v, 8).sets));
+  if (top.length && !sets.length) return say('Других наборов с такими условиями нет. Оформляем этот или изменим кухню, бюджет, число гостей?', 'Мұндай шарттармен басқа жиынтық жоқ. Осыны рәсімдейміз бе, әлде ас үйді, бюджетті не адам санын өзгертейік пе?');
 
-  if (!sets.length) {
+  if (!top.length) {
     // Бюджет не позволяет — честно говорим и предлагаем самое недорогое
     const low = w.budget ? cheapest(w, now) : null;
     if (low && low.total > w.budget) {
       setCart(s, low, true);
       const x = byId.get(low.items[0].id);
-      return say(`На ${money(w.budget)} накормить ${n === 1 ? 'одного человека' : `${n} человек`} не получится. Недорогой вариант: ${n} × ${quote(x.name)} в ${low.rest} по ${money(x.price)}, итого ${money(low.total)}. Оформляем?`,
-        `${money(w.budget)} сомасына ${n} адамды тамақтандыру мүмкін емес. Арзан нұсқа: ${low.rest}, ${n} × ${quote(x.name)}, бағасы ${money(x.price)}, барлығы ${money(low.total)}. Рәсімдейміз бе?`);
+      // Дорого именно в этой кухне: называем ресторан, который укладывается в бюджет
+      const alt = (w.cuisine || w.rest) && suggest({ ...w, rest: undefined, cuisine: undefined }, now).sets[0];
+      if (alt) delete w.cuisine;
+      return say(`На ${money(w.budget)} накормить ${n === 1 ? 'одного человека' : `${n} человек`}${alt ? ` в ${low.rest}` : ''} не получится. Недорогой вариант: ${n} × ${quote(x.name)} в ${low.rest} по ${money(x.price)}, итого ${money(low.total)}.${alt ? ` В бюджет укладывается ${alt.rest} (${ABOUT[alt.rest][0]}): напишите «другой вариант».` : ''} Оформляем?`,
+        `${money(w.budget)} сомасына ${n} адамды${alt ? ` ${low.rest} мейрамханасында` : ''} тамақтандыру мүмкін емес. Арзан нұсқа: ${low.rest}, ${n} × ${quote(x.name)}, бағасы ${money(x.price)}, барлығы ${money(low.total)}.${alt ? ` Бюджетке ${alt.rest} (${ABOUT[alt.rest][1]}) сай келеді: «басқа нұсқа» деп жазыңыз.` : ''} Рәсімдейміз бе?`);
     }
     // Подходящий ресторан закрыт: предзаказ на ближайшее время
     for (const r of closed) {
@@ -266,7 +280,7 @@ function propose(s, now, say) {
     return say('С такими условиями подходящих блюд в базе не нашёл. Изменим кухню, бюджет или ограничения?', 'Мұндай шарттармен базадан сәйкес тағам таппадым. Ас үйді, бюджетті немесе шектеуді өзгертейік пе?');
   }
 
-  const [a, b] = sets;
+  const [a] = sets, b = sets.find((x) => x.rest !== a.rest);
   setCart(s, a);
   const why = w.rest ? '' : w.cuisine || w.kind ? say('подходит под ваш запрос', 'сұранысыңызға сай')
     : w.kids || w.family ? say('удобно для семьи', 'отбасына ыңғайлы') : w.budget ? say('укладывается в бюджет', 'бюджетке сай') : say('большой выбор', 'таңдауы кең');

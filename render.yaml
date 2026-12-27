@@ -1,4 +1,6 @@
 # Размещение на Render: New > Blueprint, выбрать репозиторий.
+# Ключи WhatsApp (WA_TOKEN, WA_APP_SECRET, WA_VERIFY_TOKEN) добавьте потом вручную
+# в разделе Environment: Render сохраняет их при обновлениях. Сюда их не пишем.
 services:
   - type: web
     name: mk-family-bot
@@ -10,13 +12,6 @@ services:
     healthCheckPath: /health
     envVars:
       - key: PORT
-        value: 10000
+        value: "10000"
       - key: OPERATOR_KEY
         generateValue: true
-      # Значения Render спросит при создании. В репозиторий их не пишем.
-      - key: WA_TOKEN
-        sync: false
-      - key: WA_APP_SECRET
-        sync: false
-      - key: WA_VERIFY_TOKEN
-        sync: false

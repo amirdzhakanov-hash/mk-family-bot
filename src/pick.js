@@ -27,17 +27,20 @@ export function allowed(x, want) {
   if (want.exclude?.length && x.noInfo && x.role !== 'drink') return false;
   return !(want.exclude || []).some((k) => EXCLUDE[k].hit.test(x.text));
 }
-const pool = (rest, want) => {
-  const f = want.cuisine && CUISINES[want.cuisine].find(([r]) => r === rest)?.[1];
-  return menu.filter((x) => x.rest === rest && allowed(x, want) && !x.mismatch && (!f || SIDES.has(x.role) || f.test(x.category) || (!f.source.startsWith('^(?!') && f.test(x.name))));
+const ofCuisine = (x, want) => {
+  const f = want.cuisine && CUISINES[want.cuisine].find(([r]) => r === x.rest)?.[1];
+  return !f || f.test(x.category) || (!f.source.startsWith('^(?!') && f.test(x.name));
 };
+const pool = (rest, want) => menu.filter((x) => x.rest === rest && allowed(x, want) && !x.mismatch && (SIDES.has(x.role) || ofCuisine(x, want)));
 
 function mainsFor(rest, want) {
   const all = pool(rest, want);
   if (want.kind === 'breakfast') return all.filter((x) => x.role === 'breakfast' && x.serves !== 2);
   if (want.kind === 'dessert') return all.filter((x) => x.role === 'dessert');
   if (want.kind === 'coffee') return all.filter((x) => x.category === 'Горячие напитки');
-  const mains = all.filter((x) => x.role === 'main');
+  let mains = all.filter((x) => x.role === 'main');
+  // На второе не хватает бюджета: берём и сытные супы этой кухни (кеспе, сорпа)
+  if (want.budget && mains.length && mains.every((x) => x.price > want.budget / (want.people || 1))) mains = all.filter((x) => x.role === 'main' || (x.role === 'soup' && ofCuisine(x, want)));
   const hot = want.spicy === true ? mains.filter((x) => x.spicy) : [];
   return hot.length ? hot : mains;
 }
@@ -103,9 +106,9 @@ const done = (rest, items, B) => ({ rest, items: items.map((i) => ({ id: i.x.id,
 /** Самый дешёвый способ накормить n человек, когда бюджет нереальный. */
 export function cheapest(want, now) {
   let best = null;
-  const open = GENERIC.filter((r) => servesNow(r, want.mode, now));
-  for (const r of want.rest ? [want.rest] : open.length ? open : GENERIC) {
-    const x = mainsFor(r, { ...want, cuisine: want.rest ? undefined : want.cuisine }).sort((a, b) => a.price - b.price)[0];
+  const all = rank(want), open = all.filter((r) => servesNow(r, want.mode, now));
+  for (const r of open.length ? open : all) {
+    const x = mainsFor(r, want).sort((a, b) => a.price - b.price)[0];
     if (x && (!best || x.price < best.price)) best = x;
   }
   return best && done(best.rest, [{ x: best, qty: want.people || 1 }], Infinity);
@@ -122,14 +125,14 @@ export function rank(want) {
 }
 
 /** До двух вариантов из ресторанов, которые успеют к нужному времени. */
-export function suggest(want, now, variant = 0) {
+export function suggest(want, now, variant = 0, limit = 2) {
   const at = want.at;
   const ready = (r) => (at ? canServe(r, want.mode, at, now) : servesNow(r, want.mode, now));
   const all = rank(want), open = all.filter(ready);
   // Без пожеланий по кухне первым предлагаем тот ресторан, что откроется раньше
   const byTime = (l) => (want.rest || want.cuisine ? l : [...l].sort((a, b) => earliest(a, want.mode, now, at) - earliest(b, want.mode, now, at)));
   const out = [];
-  for (const r of open) { const s = buildSet(r, want, variant); if (s) out.push(s); if (out.length === 2) break; }
+  for (const r of open) { const s = buildSet(r, want, variant); if (s) out.push(s); if (out.length === limit) break; }
   return { sets: out, closed: byTime(all.filter((r) => !ready(r))), next: (r) => earliest(r, want.mode, now, at) };
 }
 
@@ -140,7 +143,7 @@ const HOME = [[/^(бешбармак|куырдак|сорпа|казы|баур
 export function findDish(line, want, rest) {
   const items = menu.filter((x) => !rest || x.rest === rest);
   const inName = (q, x) => x.nameStems.some((s) => stemHit(q, s)) || x.alias.includes(q);
-  const inText = (q, x) => inName(q, x) || x.textStems.some((s) => stemHit(q, s));
+  const inText = (q, x) => inName(q, x) || (!/^\d/.test(q) && x.textStems.some((s) => stemHit(q, s)));
   const words = [...line.stems, ...line.unknown];
   const hits = (x) => line.stems.filter((q) => inName(q, x)).length;
   const exact = (x) => line.stems.filter((q) => x.nameStems.includes(q)).length + (x.nameStems[0] === line.stems[0] || x.alias.includes(line.stems[0]) ? 1 : 0);
