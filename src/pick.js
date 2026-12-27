@@ -1,5 +1,5 @@
 // Выбор ресторана и блюд. Считает только код и только по базе.
-import { byId, menu } from './db.js';
+import { byId, menu, delivery } from './db.js';
 import { EXCLUDE, stemHit } from './parse.js';
 import { earliest, takes } from './time.js';
 
@@ -36,7 +36,8 @@ const rule = (x, cuisine) => CUISINES[cuisine]?.find(([r]) => r === x.rest)?.[1]
 const fits = (x, f) => f.test(x.category) || (!f.source.startsWith('^(?!') && f.test(x.name));
 const ofCuisine = (x, want) => { const f = rule(x, want.cuisine); return !f || fits(x, f); };
 const house = (x) => { const c = Object.keys(CUISINES).find((k) => CUISINES[k][0][0] === x.rest); return !c || fits(x, rule(x, c)); }; // то, за чем идут в этот ресторан: в AFSONA плов, а не бургер
-const unwanted = (x, want) => (want.not || []).some((c) => { const f = rule(x, c); return f && fits(x, f); });
+const refused = (x, want) => (want.avoid || []).some((stem) => x.nameStems.includes(stem)); // «кроме донера»
+const unwanted = (x, want) => refused(x, want) || (want.not || []).some((c) => { const f = rule(x, c); return f && fits(x, f); });
 const pool = (rest, want) => menu.filter((x) => x.rest === rest && allowed(x, want) && !x.mismatch && !unwanted(x, want) && (SIDES.has(x.role) || ofCuisine(x, want)));
 
 function mainsFor(rest, want) {
@@ -59,7 +60,7 @@ function mainsForSome(rest, want, key) {
 
 /** Гость с ограничением за столом, где все заказали x: то же блюдо, если подходит, иначе близкое по цене и не дороже cap. */
 export function insteadFor(x, want, key, cap = Infinity) {
-  const { exclude, some, people, budget } = want, w = { exclude, some, people, budget };
+  const { exclude, some, people, budget, avoid } = want, w = { exclude, some, people, budget, avoid };
   return allowed(x, limited(w, key)) ? x : mainsForSome(x.rest, w, key).sort((a, b) => (a.price > cap) - (b.price > cap) || Math.abs(a.price - x.price) - Math.abs(b.price - x.price))[0];
 }
 
@@ -220,10 +221,11 @@ const PAIR = [
 /** Одна допродажа из того же ресторана. */
 export function upsell(cart, want, order, freeFrom) {
   const have = cart.items.map((i) => ({ x: menu.find((m) => m.id === i.id), qty: i.qty }));
-  const total = sum(have), left = (want.budget ?? Infinity) - total, n = want.people || 1;
+  const total = sum(have), freeLeft = (want.budget ?? Infinity) - total, n = want.people || 1;
   const safe = { ...forAll(want), spicy: want.spicy ?? false };
-  const pool = menu.filter((x) => x.rest === cart.rest && allowed(x, safe) && !have.some((h) => h.x.id === x.id));
+  const pool = menu.filter((x) => x.rest === cart.rest && allowed(x, safe) && !refused(x, want) && !have.some((h) => h.x.id === x.id));
   const gap = order.mode === 'delivery' ? freeFrom - total : 0;
+  const left = freeLeft - (want.budgetWithDelivery && gap > 0 ? delivery.courier_from_kzt : 0);
   const roles = ['drink', 'dessert', 'salad', 'side', 'snack'].filter((r) => r === 'drink' ? !have.some((h) => h.x.role === 'drink') : true);
   const text = have.map((h) => h.x.name.toLowerCase()).join(' ') + ' ';
   const prefs = PAIR.find(([r]) => r.test(text))?.[1] ?? [];
@@ -231,15 +233,14 @@ export function upsell(cart, want, order, freeFrom) {
 
   // До бесплатной доставки осталось немного: берём позицию, которая закрывает разницу
   if (gap > 0 && gap <= 3000) {
-    const c = pool.filter((x) => roles.includes(x.role) && x.price >= gap && x.price <= gap + 1500 && x.price <= left + Math.max(0, (want.budget ?? 0) * 0.05))
+    const c = pool.filter((x) => roles.includes(x.role) && x.price >= gap && x.price <= gap + 1500 && x.price <= freeLeft + Math.max(0, (want.budget ?? 0) * 0.05))
       .sort((a, b) => pref(a) - pref(b) || a.price - b.price)[0];
-    if (c) return { id: c.id, qty: 1, frees: true, over: Math.max(0, c.price - left) };
+    if (c) return { id: c.id, qty: 1, frees: true, over: Math.max(0, c.price - freeLeft) };
   }
   for (const role of roles) {
     const c = pool.filter((x) => x.role === role).sort((a, b) => pref(a) - pref(b) || a.price - b.price);
     const x = c.find((y) => y.price <= left && (role !== 'drink' || pref(y) < 9)) ?? c.find((y) => y.price <= left);
     if (x) return { id: x.id, qty: role === 'drink' ? Math.min(/литр|1 ?л|800/i.test(x.portion) ? Math.ceil(n / 4) : n, Math.max(1, Math.floor(left / x.price))) : 1, over: 0 }; // литр на четверых, маленький напиток каждому
   }
-  const any = pool.filter((x) => x.role !== 'sauce').sort((a, b) => a.price - b.price)[0];
-  return any ? { id: any.id, qty: 1, over: Math.max(0, any.price - left) } : null;
+  return null; // нет уместного дополнения в бюджете — не навязываем случайный товар
 }
