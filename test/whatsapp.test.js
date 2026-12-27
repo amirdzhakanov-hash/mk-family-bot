@@ -51,6 +51,16 @@ test('Meta: гость без номера, порядок ответов, сб�
   console.error = quiet;
 });
 
+test('Meta: номер +7 из списка тестового номера пробуем и с восьмёркой, один раз', async () => {
+  const errors = [], quiet = console.error; console.error = (x) => errors.push(x);
+  const refuse = { ok: false, status: 400, json: async () => ({ error: { code: 131030 } }) }, raw = incoming(msg('a', 'я'.repeat(5000)));
+  let t = setup((n) => (n === 1 ? refuse : { ok: true })); t.wa.meta(raw, sign(raw)); await t.wa.idle();
+  assert.deepEqual(t.sent.map((s) => s.body.to), ['77000000000', '787000000000', '787000000000'], 'вторая часть сразу уходит на верный номер'); assert.equal(errors.length, 0);
+  t = setup(() => refuse); const one = incoming(msg('b', 'плов')); t.wa.meta(one, sign(one)); await t.wa.idle();
+  assert.equal(t.sent.length, 2); assert.deepEqual(errors, ['WhatsApp не принял ответ, код 131030']);
+  console.error = quiet;
+});
+
 test('Twilio: подпись совпадает с эталонным примером Twilio', () => {
   assert.equal(twilioSignature('12345', 'https://mycompany.com/myapp.php?foo=1&bar=2', { CallSid: 'CA1234567890ABCDE', Caller: '+14158675309', Digits: '1234', From: '+14158675309', To: '+18005551212' }), 'RSOYDt4T1cUTdK1PDd93/VVr8B8=');
 });

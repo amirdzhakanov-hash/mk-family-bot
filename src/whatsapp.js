@@ -84,8 +84,8 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
 
   async function deliver({ phoneId, to }, body) {
     for (const part of split(body, 4000)) {
-      const payload = JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...to, type: 'text', text: { body: part } });
       for (let attempt = 1; ; attempt++) {
+        const payload = JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...to, type: 'text', text: { body: part } });
         let problem;
         try {
           const r = await send(`${graph}/${encodeURIComponent(phoneId)}/messages`, {
@@ -94,6 +94,8 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
           if (r.ok) break;
           const { error } = await r.json().catch(() => ({}));
           problem = `код ${error?.code ?? r.status}`;
+          // 131030 бывает только у тестового номера: его список получателей хранит +7 701… как 7 8 701…, а сверяет Meta дословно
+          if (error?.code === 131030 && /^7\d{10}$/.test(to.to)) { to = { to: `78${to.to.slice(1)}` }; continue; }
           if (r.status < 500) attempt = 2; // ошибка в настройках, повтор не поможет
         } catch { problem = 'сеть или таймаут'; }
         if (attempt >= 2) { console.error(`WhatsApp не принял ответ, ${problem}`); return; }
