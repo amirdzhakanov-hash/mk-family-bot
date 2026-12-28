@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { createWhatsApp, split, twilioSignature } from '../src/whatsapp.js';
+import { createWhatsApp, sandboxPath, split, twilioSignature } from '../src/whatsapp.js';
 
 const META = { WA_TOKEN: 'token', WA_APP_SECRET: 'secret', WA_VERIFY_TOKEN: 'verify' };
 const sign = (raw) => `sha256=${createHmac('sha256', 'secret').update(raw).digest('hex')}`;
@@ -73,6 +73,28 @@ test('Meta: журнал показывает, что случилось с от
   assert.equal(log('чужой').code, 403); assert.equal(log('verify', 'x').code, 403);
 });
 
+test('360dialog: отвечает гостю, чужой адрес отклоняет, 25 запросов песочницы бережёт', async () => {
+  const errors = [], quiet = console.error; console.error = (x) => errors.push(x);
+  const PATH = sandboxPath('klyuch-360'), value = (v) => Buffer.from(JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: v }] }] })); // phone_number_id песочница не присылает
+  const run = (respond = () => ({ ok: true, status: 201 }), env = {}) => { const sent = [], heard = []; return { sent, heard, wa: createWhatsApp((user, t) => { heard.push([user, t]); return `ответ: ${t}`; }, { D360_API_KEY: 'klyuch-360', ...env }, async (url, o) => { sent.push({ url, headers: o.headers, body: JSON.parse(o.body) }); return respond(sent.length); }) }; };
+  let t = run(); const raw = value({ messages: [msg('a', 'плов'), msg('b', 'и чай')] });
+  assert.equal(t.wa.sandbox(PATH, raw).code, 200); assert.equal(t.wa.sandbox(PATH, raw).code, 200); await t.wa.idle();
+  assert.deepEqual(t.sent.map((s) => s.body.text.body), ['ответ: плов', 'ответ: и чай'], 'порядок сохранён, повтор не обрабатывается');
+  assert.deepEqual([t.sent[0].url, t.sent[0].headers['D360-API-KEY'], t.sent[0].headers.Authorization, t.sent[0].body.to], ['https://waba-sandbox.360dialog.io/v1/messages', 'klyuch-360', undefined, '77000000000']);
+  assert.match(t.heard[0][0], /^wa:[0-9a-f]{16}$/); assert.doesNotMatch(t.heard[0][0], /7700/);
+  for (const path of ['/whatsapp/360dialog/', '/whatsapp/360dialog/klyuch-360', sandboxPath('drugoi')]) { assert.equal(t.wa.sandbox(path, value({ messages: [msg('c', 'чужое')] })).code, 403); assert.equal(t.wa.sandbox(path).code, 403, 'и журнал чужим не виден'); }
+  assert.equal(t.wa.sandbox(PATH, Buffer.from('{')).code, 400); await t.wa.idle(); assert.equal(t.heard.length, 2); assert.doesNotMatch(PATH, /klyuch|_/);
+
+  t = run(undefined, { GROQ_API_KEY: 'g' }); t.wa.sandbox(PATH, value({ messages: [{ from_user_id: 'KZ.123', id: 'd', type: 'audio', audio: { id: '9' } }] })); await t.wa.idle();
+  assert.equal(t.sent.length, 1, 'голос песочница не отдаёт: не качаем'); assert.match(t.sent[0].body.text.body, /только текст/); assert.deepEqual([t.sent[0].body.recipient, t.sent[0].body.to], ['KZ.123', undefined]);
+
+  for (const [respond, why] of [[() => ({ ok: false, status: 429, json: async () => ({}) }), 'код 429'], [() => ({ ok: false, status: 502, json: async () => { throw Error(); } }), 'код 502'], [() => ({ ok: false, status: 400, json: async () => ({ error: { code: 131030 } }) }), 'код 131030'], [() => { throw Error('klyuch-360'); }, 'сеть или таймаут']]) {
+    t = run(respond); t.wa.sandbox(PATH, value({ messages: [msg('e', 'плов')] })); await t.wa.idle(); assert.equal(t.sent.length, 1, `${why}: не повторяем`); assert.equal(errors.at(-1), `WhatsApp не принял ответ, ${why}`);
+  }
+  t.wa.sandbox(PATH, value({ statuses: [{ status: 'delivered', recipient_id: '77000000000' }] })); console.error = quiet;
+  const log = t.wa.sandbox(PATH).body; assert.match(log, /прислал сообщение, номер 77…, цифр 11\n.*не принял ответ, сеть или таймаут\n.*ответ: delivered$/); assert.doesNotMatch(log + errors, /плов|7700|klyuch/);
+});
+
 test('Twilio: подпись совпадает с эталонным примером Twilio', () => {
   assert.equal(twilioSignature('12345', 'https://mycompany.com/myapp.php?foo=1&bar=2', { CallSid: 'CA1234567890ABCDE', Caller: '+14158675309', Digits: '1234', From: '+14158675309', To: '+18005551212' }), 'RSOYDt4T1cUTdK1PDd93/VVr8B8=');
 });
@@ -90,7 +112,7 @@ test('Twilio: ответ, экранирование, повтор и чужая
 
 test('без настроек каналы выключены', () => {
   const wa = createWhatsApp(() => 'x', {});
-  assert.deepEqual([wa.metaVerify(new URLSearchParams()).code, wa.meta(Buffer.from('{}'), 'x').code, wa.twilio(Buffer.from(''), 'x', '/').code], [503, 503, 503]);
+  assert.deepEqual([wa.metaVerify(new URLSearchParams()).code, wa.meta(Buffer.from('{}'), 'x').code, wa.twilio(Buffer.from(''), 'x', '/').code, wa.sandbox('/whatsapp/360dialog/x', Buffer.from('{}')).code], [503, 503, 503, 503]);
 });
 
 test('длинный ответ делится без потерь', () => {

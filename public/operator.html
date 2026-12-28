@@ -18,6 +18,7 @@ ol{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-betw
 </head>
 <body>
 <h1>Панель ресторана</h1>
+<p class="muted">Прототип для хакатона: все заказы тестовые, оплата имитируется, адреса вымышленные.</p>
 <p class="muted" id="st" role="status">Загружаю…</p>
 <form><input id="k" type="password" autocomplete="off" placeholder="Ключ оператора" aria-label="Ключ оператора"><button>Войти</button>
 <select id="r" aria-label="Ресторан"><option value="">Все рестораны</option></select></form>
@@ -35,7 +36,7 @@ const el = (tag, text, cls = '') => { const e = document.createElement(tag); e.t
 let key = '', data = null;
 const top = (id, rows) => $(id).replaceChildren(...(rows.length ? rows.map(([text, n]) => { const li = el('li', ''); li.append(el('span', text), el('b', n)); return li; }) : [el('li', 'Пока пусто')]));
 function order(o) {
-  const a = el('article', `№ ${o.id}, ${o.restaurant} (${o.channel}${o.guest ? `, гость ${o.guest}` : ''})\n${o.items.map((i) => `${i.qty} × ${i.name}${i.portion ? ` ${i.portion}` : ''}, ${money(i.price)}`).join('\n')}\nСумма блюд: ${money(o.total)}${o.people ? `, гостей: ${o.people}` : ''}\n${o.mode === 'delivery' ? `Доставка ${o.zone === 'suburb' ? 'за город' : 'по городу'}: ${o.address}. Курьер: ${o.freeDelivery ? 'бесплатно' : 'назвать цену гостю'}` : `Самовывоз: ${o.address}`}\nВремя: ${o.time}. Оплата: ${o.pay}`);
+  const a = el('article', `Тестовый заказ № ${o.id}, ${o.restaurant} (${o.channel}${o.guest ? `, гость ${o.guest}` : ''})\n${o.items.map((i) => `${i.qty} × ${i.name}${i.portion ? ` ${i.portion}` : ''}, ${money(i.price)}`).join('\n')}\nСумма блюд: ${money(o.total)}${o.people ? `, гостей: ${o.people}` : ''}\n${o.mode === 'delivery' ? `Доставка ${o.zone === 'suburb' ? 'за город' : 'по городу'}: ${o.address}. Курьер: ${o.freeDelivery ? 'бесплатно' : 'назвать цену гостю'}` : `Самовывоз: ${o.address}`}\nВремя: ${o.time}. Оплата: ${o.pay} (тестовая)`);
   if (o.notes.length) a.append(el('div', o.notes.join('; '), 'warn'));
   return a;
 }

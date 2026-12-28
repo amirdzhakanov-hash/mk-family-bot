@@ -20,7 +20,7 @@ test('панель: заказы, частые запросы и чего не �
   assert.deepEqual(open.missing[0], ['паэлья', 2], 'разные формы слова — один запрос'); assert.deepEqual(open.wish[0], ['донер', 2], 'повтор в одном разговоре не считаем');
   assert.equal(open.orders.length, 1); assert.equal(open.orders[0].channel, 'WhatsApp'); assert.equal(open.questions, 1);
   assert.doesNotMatch(seen, /[Вв]аля|Вымышленная|кинзы|арахис|1a2b|guest|701/);
-  assert.equal(full.orders[0].address, 'Вымышленная 25, [номер скрыт]'); assert.ok(full.orders[0].notes.includes('без кинзы')); assert.match(full.questions[0].text, /арахис/);
+  assert.equal(full.orders[0].address, 'Вымышленная 25', 'телефон в заказ не попадает'); assert.ok(full.orders[0].notes.includes('без кинзы')); assert.match(full.questions[0].text, /арахис/);
   assert.equal(full.questions[0].guest, 'st-5', 'вопрос можно связать с гостем'); assert.equal(full.orders[0].guest, '1a2b');
   assert.doesNotMatch(readFileSync(join(process.env.DATA_DIR, 'requests.json'), 'utf8') + readFileSync(join(process.env.DATA_DIR, 'orders.json'), 'utf8'), /123.?45.?67/, 'телефоны не храним');
 });

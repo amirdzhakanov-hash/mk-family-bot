@@ -1,6 +1,7 @@
 // Выбор ресторана и блюд. Считает только код и только по базе.
 import { byId, menu, delivery } from './db.js';
-import { EXCLUDE, stemHit } from './parse.js';
+import { norm } from './text.js';
+import { EXCLUDE, INGREDIENT, stemHit } from './parse.js';
 import { earliest, takes } from './time.js';
 
 // Кухня -> рестораны по порядку пригодности и категории/названия, которые к ней относятся.
@@ -182,10 +183,10 @@ export function suggest(want, now, variant = 0, limit = 2) {
 // Где искать блюдо в первую очередь, если гость не назвал ресторан
 const HOME = [[/^(бешбармак|куырдак|сорпа|казы|баурсак)/, 'kazakh'], [/^(плов|лагман|мант|самс|шурп|чучвар)/, 'uzbek'], [/^(донер|дурум|пиде)/, 'turkish'], [/^(ролл|рамен|воккер|сомян|фунчоз|филадельф|удон)/, 'asian'], [/бургер|^пицц/, 'fastfood']];
 
-const WATER = /вода|бонаква|туран|turan/i;
+const WATER = /вода|бонаква|туран|turan/i, SUSHI = /^Роллы|^Японская/; // «Чикен ролл» и «Ролл с цыплёнком» — не суши
 /** Поиск блюда. full — совпали все слова гостя; near — нашлось только главное слово. */
 export function findDish(line, want, rest) {
-  const items = menu.filter((x) => !rest || x.rest === rest);
+  const sushi = /(?<![а-я])суш(?:и|к)/.test(norm(line.label ?? '')), items = menu.filter((x) => (!rest || x.rest === rest) && (!sushi || SUSHI.test(x.category)));
   if (line.role) return { full: items.filter((x) => x.role === line.role).sort((a, b) => WATER.test(a.name) - WATER.test(b.name) || a.price - b.price), near: [] }; // «и напиток»
   const inName = (q, x) => x.nameStems.some((s) => stemHit(q, s)) || x.alias.includes(q);
   const inText = (q, x) => inName(q, x) || (!/^\d/.test(q) && x.textStems.some((s) => stemHit(q, s)));
@@ -206,7 +207,8 @@ export function findDish(line, want, rest) {
   const sort = (a, b) => exact1(b) - exact1(a) || sized(b) - sized(a) || set(a) - set(b) || plate(a) - plate(b) || fit(a) - fit(b) || hits(b) - hits(a) || (a.role === 'kids') - (b.role === 'kids') || (home ? place(a) - place(b) || exact(b) - exact(a) : exact(b) - exact(a) || said(b) - said(a) || place(a) - place(b)) || a.mismatch - b.mismatch || a.price - b.price;
   const full = head ? items.filter((x) => exact1(x) || (inName(head, x) && words.every((q) => inText(q, x)))).sort(sort) : [];
   if (full.length) return { full, near: [], whole: exact1(full[0]), inName: full.some((x) => words.every((q) => inName(q, x))) };
-  return { full: [], near: head ? items.filter((x) => inName(head, x)).sort((a, b) => (a.role === 'kids') - (b.role === 'kids') || (b.nameStems[0] === head) - (a.nameStems[0] === head) || a.mismatch - b.mismatch || a.price - b.price) : [] };
+  const kind = line.stems.find((q) => !INGREDIENT.test(q) && items.some((x) => x.nameStems[0] === q)) ?? head; // «ананасты пицца», «жылқы донер»: похожее ищем среди пицц и донеров
+  return { full: [], near: kind ? items.filter((x) => inName(kind, x)).sort((a, b) => (a.role === 'kids') - (b.role === 'kids') || (home ? place(a) - place(b) : 0) || (b.nameStems[0] === kind) - (a.nameStems[0] === kind) || a.mismatch - b.mismatch || a.price - b.price) : [] };
 }
 
 // Что предложить к заказу

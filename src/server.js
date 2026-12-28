@@ -45,6 +45,7 @@ const server = createServer(async (req, res) => {
     }
     if (route === 'GET /whatsapp/meta') return pass(wa.metaVerify(searchParams));
     if (route === 'POST /whatsapp/meta') return pass(wa.meta(await readBody(req, 3e6), req.headers['x-hub-signature-256']));
+    if (pathname.startsWith('/whatsapp/360dialog/')) return pass(wa.sandbox(pathname, req.method === 'POST' ? await readBody(req, 1e5) : null));
     if (route === 'POST /whatsapp/twilio') return pass(wa.twilio(await readBody(req, 1e5), req.headers['x-twilio-signature'], req.url));
     if (route === 'POST /api/chat') {
       let data;
@@ -62,5 +63,5 @@ const server = createServer(async (req, res) => {
 const port = Number(process.env.PORT) || 3000;
 server.listen(port, () => {
   const url = wa.publicUrl || `http://localhost:${port}`, state = (on, path) => (on ? `${url}${path}` : 'выключен');
-  console.log(`Веб-чат: ${url}\nПанель: ${url}/operator${KEY ? '' : ' (адреса и вопросы гостей откроет ключ OPERATOR_KEY)'}\nWhatsApp Meta: ${state(wa.metaOn, '/whatsapp/meta')}\nWhatsApp Twilio: ${state(wa.twilioOn, '/whatsapp/twilio')}`);
+  console.log(`Веб-чат: ${url}\nПанель: ${url}/operator${KEY ? '' : ' (адреса и вопросы гостей откроет ключ OPERATOR_KEY)'}\nWhatsApp Meta: ${state(wa.metaOn, '/whatsapp/meta')}\nWhatsApp 360dialog: ${wa.sandboxOn ? 'включён' : 'выключен'}\nWhatsApp Twilio: ${state(wa.twilioOn, '/whatsapp/twilio')}`);
 });

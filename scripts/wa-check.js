@@ -1,6 +1,8 @@
 // Подключение и проверка WhatsApp: npm run wa:check. Ключи берёт из .env и на экран не выводит.
 // Проверяет ключи у Meta и на Render, подписывает приложение на сообщения и сообщает Meta адрес бота.
+// Если заполнен D360_API_KEY, вместо Meta настраивает официальную песочницу 360dialog.
 import { createHmac } from 'node:crypto';
+import { sandboxPath } from '../src/whatsapp.js';
 
 const { WA_TOKEN: token, WA_APP_SECRET: secret, WA_VERIFY_TOKEN: verify, WA_ACCOUNT_ID: account } = process.env;
 const graph = process.env.WA_GRAPH_URL || 'https://graph.facebook.com/v27.0';
@@ -34,24 +36,44 @@ async function checkMeta() {
   return { app, access_token, number: numbers[0].display_phone_number };
 }
 
-async function checkBot() {
+async function wake() {
   for (let i = 1; ; i++) { // на бесплатном тарифе бот засыпает, Render будит его около минуты
     const awake = await ask(`${site}/health`, {}, 90000).then((r) => r.json()).catch(() => null);
     if (awake?.ok) break;
     if (i === 6) stop(`Бот не отвечает: ${site}`);
     await new Promise((z) => setTimeout(z, 10000));
   }
+}
+const showLog = (log) => console.log(log ? `  Что было с сообщениями после запуска бота:\n  ${log.replaceAll('\n', '\n  ')}` : '  После запуска бота сообщений ещё не было');
+
+async function checkBot() {
+  await wake();
   const seen = await ask(`${webhook}?${new URLSearchParams({ 'hub.mode': 'subscribe', 'hub.verify_token': verify, 'hub.challenge': 'ok' })}`);
   if (seen.status === 503) stop('На Render нет ключей: добавьте в Environment WA_TOKEN, WA_APP_SECRET и WA_VERIFY_TOKEN и дождитесь перезапуска.');
   if (seen.status !== 200) stop('WA_VERIFY_TOKEN на Render отличается от .env.');
   const signature = `sha256=${createHmac('sha256', secret).update('{}').digest('hex')}`, signed = await ask(webhook, { method: 'POST', body: '{}', headers: { 'X-Hub-Signature-256': signature } });
   if (signed.status !== 200) stop('WA_APP_SECRET на Render отличается от .env.');
   done('На Render те же ключи, бот готов принимать сообщения');
-  const log = await (await ask(`${webhook}?${new URLSearchParams({ 'hub.mode': 'log', 'hub.verify_token': verify })}`)).text();
-  console.log(log ? `  Что было с сообщениями после запуска бота:\n  ${log.replaceAll('\n', '\n  ')}` : '  После запуска бота сообщений ещё не было');
+  showLog(await (await ask(`${webhook}?${new URLSearchParams({ 'hub.mode': 'log', 'hub.verify_token': verify })}`)).text());
 }
 
-try {
+/** Песочница 360dialog: сверяем ключ с Render и сообщаем ей адрес бота. Сообщений не отправляем, их всего 25. */
+async function sandbox(key) {
+  await wake();
+  const url = site + sandboxPath(key), seen = await ask(url);
+  if (seen.status === 404) stop('На Render старая версия бота, в ней ещё нет песочницы 360dialog.');
+  if (seen.status === 503) stop('На Render нет ключа: добавьте в Environment D360_API_KEY и дождитесь перезапуска.');
+  if (seen.status !== 200) stop('D360_API_KEY на Render отличается от .env.');
+  done('На Render тот же ключ, бот готов принимать сообщения');
+  showLog(await seen.text());
+  const r = await ask(`${process.env.D360_URL || 'https://waba-sandbox.360dialog.io/v1'}/configs/webhook`, { method: 'POST', headers: { 'D360-API-KEY': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+  if (!r.ok) stop(r.status === 401 ? 'D360_API_KEY не работает: скопируйте ключ из ответа песочницы целиком.' : `360dialog не принял адрес бота, код ${r.status}.`);
+  done('360dialog знает адрес бота');
+  console.log('\nНапишите «привет» на номер песочницы: https://wa.me/551146733492\nБот ответит только телефону, с которого получен ключ. Всего песочница отправит 25 сообщений.');
+}
+
+async function run() {
+  if (process.env.D360_API_KEY) return sandbox(process.env.D360_API_KEY);
   if (empty.length) stop(`Заполните в .env: ${empty.join(', ')}. Где их взять, написано в README.`);
   const { app, access_token, number } = await checkMeta();
   await checkBot();
@@ -61,7 +83,6 @@ try {
   { object: 'whatsapp_business_account', callback_url: webhook, verify_token: verify, fields: 'messages', access_token });
   done('Meta знает адрес бота, поле messages включено');
   console.log(`\nНомер бота: ${number}. Напишите ему «привет»: https://wa.me/${number.replace(/\D/g, '')}\nЕсли бот молчит, опубликуйте приложение в Meta (Publish) и проверьте, что ваш номер добавлен в поле To.`);
-} catch (e) {
-  console.error(`✖ ${e.message}`);
-  process.exitCode = 1;
 }
+
+await run().catch((e) => { console.error(`✖ ${e.message}`); process.exitCode = 1; });

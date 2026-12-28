@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
-import { createWhatsApp } from '../src/whatsapp.js';
+import { createWhatsApp, sandboxPath } from '../src/whatsapp.js';
 
 const KEYS = { WA_TOKEN: 'klyuch-111', WA_APP_SECRET: 'sekret-222', WA_VERIFY_TOKEN: 'slovo-333', WA_ACCOUNT_ID: '900' };
 
@@ -16,6 +16,8 @@ async function run({ local = {}, render = KEYS, meta = {} } = {}) {
     calls.push([route, Object.fromEntries(form)]);
     if (route === 'GET /health') return json(200, { ok: true });
     if (url.pathname === '/whatsapp/meta') { const r = req.method === 'GET' ? wa.metaVerify(url.searchParams) : wa.meta(Buffer.from(raw), req.headers['x-hub-signature-256']); return res.writeHead(r.code).end(r.body); }
+    if (url.pathname.startsWith('/whatsapp/360dialog/')) { const r = wa.sandbox(url.pathname, req.method === 'POST' ? Buffer.from(raw) : null); return res.writeHead(r.code).end(r.body); }
+    if (route === 'POST /configs/webhook') return req.headers['d360-api-key'] === 'klyuch-360' ? json(...(meta[route] ?? [200, { url: JSON.parse(raw).url }])) : json(401, {});
     if (meta[route]) return json(...meta[route]);
     if (route === 'GET /app') return req.headers.authorization === 'Bearer klyuch-111' ? json(200, { id: '70', name: 'mk-bot' }) : json(400, { error: { code: 190, message: 'Invalid OAuth access token' } });
     if (form.has('access_token') && form.get('access_token') !== '70|sekret-222') return json(400, { error: { code: 1, message: 'Invalid application secret' } });
@@ -26,9 +28,9 @@ async function run({ local = {}, render = KEYS, meta = {} } = {}) {
   });
   await new Promise((z) => server.listen(0, '127.0.0.1', z));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const result = await new Promise((z) => execFile(process.execPath, ['scripts/wa-check.js'], { cwd: new URL('..', import.meta.url), env: { ...KEYS, ...local, WA_GRAPH_URL: url, PUBLIC_URL: url } }, (e, out, err) => z({ code: e?.code ?? 0, text: out + err })));
+  const result = await new Promise((z) => execFile(process.execPath, ['scripts/wa-check.js'], { cwd: new URL('..', import.meta.url), env: { ...KEYS, ...local, WA_GRAPH_URL: url, D360_URL: url, PUBLIC_URL: url } }, (e, out, err) => z({ code: e?.code ?? 0, text: out + err })));
   server.close();
-  for (const k of ['klyuch-111', 'sekret-222', 'slovo-333']) assert.ok(!result.text.includes(k), `ключ на экране: ${result.text}`);
+  for (const k of ['klyuch-111', 'sekret-222', 'slovo-333', 'klyuch-360', sandboxPath('klyuch-360')]) assert.ok(!result.text.includes(k), `ключ на экране: ${result.text}`);
   return { ...result, calls, url };
 }
 
@@ -51,6 +53,18 @@ test('ошибка называет ключ, который нужно испр
     [{ render: { ...KEYS, WA_APP_SECRET: 'drugoi' } }, /WA_APP_SECRET на Render отличается/],
     [{ meta: { 'POST /70/subscriptions': [400, { error: { code: 100, message: 'Unsupported' } }] } }, /Callback URL: .*\/whatsapp\/meta/],
   ]) { const { code, text } = await run(wrong); assert.equal(code, 1, text); assert.match(text, answer); }
+});
+
+test('песочница 360dialog: одинаковый ключ в .env и на Render, сообщения не тратятся', async () => {
+  const local = { D360_API_KEY: 'klyuch-360' }, { code, text, calls } = await run({ local, render: local });
+  assert.equal(code, 0, text); assert.match(text, /360dialog знает адрес бота[^]*wa\.me\/551146733492/);
+  assert.deepEqual(calls.map(([r]) => r), ['GET /health', `GET ${sandboxPath('klyuch-360')}`, 'POST /configs/webhook'], 'Meta не трогаем');
+  for (const [wrong, answer] of [
+    [{ local }, /На Render нет ключа/],
+    [{ local, render: { D360_API_KEY: 'staryi' } }, /D360_API_KEY на Render отличается/],
+    [{ local: { D360_API_KEY: 'chuzhoi' }, render: { D360_API_KEY: 'chuzhoi' } }, /D360_API_KEY не работает/],
+    [{ local, render: local, meta: { 'POST /configs/webhook': [400, {}] } }, /не принял адрес бота, код 400/],
+  ]) { const r = await run(wrong); assert.equal(r.code, 1, r.text); assert.match(r.text, answer); }
 });
 
 test('временный ключ: предупреждает, через сколько он перестанет работать', async () => {

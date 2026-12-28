@@ -1,5 +1,5 @@
 # Размещение на Render: New > Blueprint, выбрать репозиторий.
-# Ключи WhatsApp (WA_TOKEN, WA_APP_SECRET, WA_VERIFY_TOKEN) добавьте потом вручную
+# Ключи WhatsApp (WA_TOKEN, WA_APP_SECRET, WA_VERIFY_TOKEN или D360_API_KEY) добавьте потом вручную
 # в разделе Environment: Render сохраняет их при обновлениях. Сюда их не пишем.
 services:
   - type: web
