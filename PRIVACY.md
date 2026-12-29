@@ -23,6 +23,8 @@
 - Render размещает сервер бота (Франкфурт).
 - Groq распознаёт голосовые сообщения и исправляет ошибки в их тексте, если распознавание включено. Обычный текст туда не отправляется.
 
+Подсказки по меню и корзине работают на сервере бота. Для них текст не передаётся внешним сервисам ИИ. Классификатор использует готовые примеры и не обучается на переписке гостей.
+
 ## Как удалить данные
 
 1. Напишите боту «отмена» или «бас тарту»: незаконченный заказ сотрётся.
@@ -36,5 +38,7 @@ This is a student prototype built for the QUATATHON 2027 hackathon. The bot sugg
 **What we process and why.** Your WhatsApp number is used only to send a reply and is not stored: the bot keeps a keyed hash instead. Messages and unfinished orders stay in server memory to continue the dialog. Submitted test orders (dishes, total, address, time, payment method, notes) and questions for the operator are kept in a file on the server so that the operator can see them. If voice recognition is enabled, voice messages are converted to text and the bot does not save the recording. We do not sell data or use it for advertising.
 
 **Who else processes it.** Meta delivers WhatsApp messages (through 360dialog when its sandbox is enabled), Render hosts the server (Frankfurt), and Groq transcribes voice messages when recognition is enabled.
+
+Menu and cart suggestions run on the bot server. This feature sends no text to external AI services. Its classifier uses fixed examples and does not train on guest conversations.
 
 **How to delete your data.** Send «отмена» to the bot to erase an unfinished order. Submitted test orders and questions are erased on every server restart, which on free hosting happens after 15 minutes without messages. To delete them sooner, open an [issue](https://github.com/amirdzhakanov-hash/mk-family-bot/issues) with the test order number and no personal details.

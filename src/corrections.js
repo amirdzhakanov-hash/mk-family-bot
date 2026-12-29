@@ -3,8 +3,9 @@
 import { plain } from './db.js';
 import { norm, stem } from './text.js';
 
+const WEAK = 'извин(?:ите|и|яюсь)|прости(?:те)?|кеш[іи]р[іи][ңн][іи]з|то\\s+есть|я[ғг]ни'; // сами по себе это не отказ: исправляют только время, адрес и другие поля
 const SEP = '[\\s,.…!–-]', NO = 'нет|жо[кқ]', LEFT = 'передумал[аи]?(?!\\s+[а-я]+ть)';
-const SLIP = new RegExp(`(?:${SEP}+(?:но|а|я|мы|${NO}))*${SEP}+(?:ой(?:бай)?|упс|хотя(?!\\s+бы)|(?<!не\\s)${LEFT}|точнее|вернее)(?:${SEP}+(?:${NO}|не то|не так|ладно|я|мы|${LEFT}))*(?=${SEP}|$)|[,.…!]\\s*(?:${NO})\\s*[,.…!]|${SEP}+(?:${NO})(?=\\s+(?:лучше|давай))`, 'i');
+const SLIP = new RegExp(`(?:${SEP}+(?:но|а|я|мы|${NO}))*${SEP}+(?:ой(?:бай)?|упс|хотя(?!\\s+бы)|(?<!не\\s)${LEFT}|точнее|вернее|ошиб(?:ся|лась|лись)|оговорил(?:ся|ась)|[қк]ателест[а-яі]*|${WEAK})(?:${SEP}+(?:${NO}|не то|не так|ладно|я|мы|${LEFT}))*(?=${SEP}|$)|[,.…!]\\s*(?:(?:а|ну|э+м?)\\s+)?(?:${NO})(?:[\\s,-]+(?:${NO}))*\\s*[,.…!]|${SEP}+(?:${NO})(?=\\s+(?:лучше|давай))`, 'i');
 const START = new RegExp(`^(?:(?:${NO}|ой|я|мы|извините|простите)${SEP}+)*передумал[аи]?${SEP}+`, 'i');
 const CLAUSE = /([,;!\n]+\s*(?!\s*а\s)|(?<!(?:^|[\s,])(?:ул|пр|просп|мкр|кв|д|пер|г))\.\s+|\s+(?:и|плюс|және|жане)\s+)/i;
 const TAKE_BACK = /^(?:(?:все|ничего|пока|уже|это|его|ее|их|лучше|давай(?:те)?|пожалуйста) )*(?:не (?:надо|нужн[а-я]*|стоит|буд[а-я]*|хочу)(?: [а-я]+ть)?|остав[а-я]*(?: как (?:есть|было))?|пусть (?:буд[а-я]*|остан[а-я]*|остает?ся)|надо|нужн[а-я]*|калсын|калдыр[а-я]*|керек(?: емес)?|не (?:убира|удаля|меня|добавля|трога|клад)[а-я]*)?(?: пожалуйста)?[ .!]*$/;
@@ -26,7 +27,7 @@ export function corrected(raw, read, isDish, pending, left = 3) { // left: по�
   const m = left && raw.match(SLIP); if (!m || !m.index) return raw;
   const cut = (s) => s.split(CLAUSE).reduce((list, x, i) => { if (i % 2) list.push({ sep: x }); else Object.assign(list.at(-1), { text: x, p: read(x) }); return list; }, [{ sep: '' }]);
   const said = cut(raw.slice(0, m.index)), after = raw.slice(m.index + m[0].length).replace(new RegExp(`^${SEP}+`), ''), next = after.search(SLIP);
-  const now = cut(next > 0 ? after.slice(0, next) : after), [{ text: fix, p: q }] = now, short = norm(fix), word = norm(m[0]), sure = /нет|жок|передумал|ладно|не то|не так|точнее|вернее/.test(word);
+  const now = cut(next > 0 ? after.slice(0, next) : after), [{ text: fix, p: q }] = now, short = norm(fix), word = norm(m[0]), sure = /нет|жок|передумал|ладно|не то(?! )|не так|точнее|вернее|ошиб|оговор|кателест/.test(word);
   const join = (list) => list.filter((c) => c.text).map((c, i) => (i ? c.sep : '') + c.text).join('');
   const done = (list, rest = now.slice(1)) => { // остаток исправляем так же: поправок может быть несколько
     const tail = join(rest) + (next > 0 ? after.slice(next) : ''), text = [join(list), tail].filter(Boolean).join(', ');
@@ -58,6 +59,8 @@ export function corrected(raw, read, isDish, pending, left = 3) { // left: по�
 
   const named = words(fix).filter(food).map(stem), shares = (c) => words(c.text).some((w) => food(w) && named.includes(stem(w)));
   const isNum = (w) => /^(?:\d{1,2}|один|одн(?:у|а|о|ого|ой)|бир)$/.test(plain(w));
+  if (!sure && new RegExp(`(?:${WEAK.replaceAll('\\s+', ' ')})$`).test(word) && last(shares) < 0 && !isNum(short)) return raw; // «донер, извините, есть плов?», но «два плова, то есть три»
+  if (named.length && isNum(words(said.at(-1).text).join(' ') || 'x')) { said.at(-1).text = ''; return done(said, now); } // «два донера и одну, нет, две колы»: оборвано только «одну»
   /** Меняет блюдо в куске на другое, пустая строка — убирает. Число порций остаётся, если новое не названо. */
   const put = (c, line, text, qty) => {
     const all = c.text.split(' '), label = words(line.label).map(stem), at = all.map((w) => label.includes(stem(words(w)[0] ?? ''))), from = at.indexOf(true), to = at.lastIndexOf(true); if (from < 0) return false;

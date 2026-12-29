@@ -36,11 +36,13 @@ async function send(text) {
     const d = await r.json(); if (!r.ok) throw new Error(d.error);
     wait.textContent = d.reply;
   } catch (e) { wait.textContent = 'Нет связи с ботом. Отправьте сообщение ещё раз.'; wait.classList.add('err'); input.value = text; }
-  busy = false; log.scrollTop = log.scrollHeight; input.focus();
+  busy = false; sessionStorage.log = log.innerHTML; log.scrollTop = log.scrollHeight; input.focus();
 }
 document.querySelector('form').onsubmit = (e) => { e.preventDefault(); send(input.value); };
 for (const q of ['Что-нибудь до 5 000 ₸', 'Бешбармак на двоих', 'Маған екі адамға бірдеңе', 'Начать заново']) { const b = document.createElement('button'); b.textContent = q; b.onclick = () => send(q); quick.append(b); }
-add('Здравствуйте! 👋 Рад, что вы заглянули в MK Family. Помогу выбрать вкусное в 8 ресторанах и оформлю заказ.\n\nНапишите, что хочется, на сколько человек и какой бюджет, например: «азиатское на двоих до 7 000».\n\nСәлеметсіз бе! MK Family-ге қош келдіңіз! Қазақша да жаза аласыз 😊');
+// Страницу обновили или вернулись из панели: бот помнит разговор, поэтому и на экране он остаётся
+if (sessionStorage.log) { log.innerHTML = sessionStorage.log; log.scrollTop = log.scrollHeight; }
+else add('Здравствуйте! 👋 Рад, что вы заглянули в MK Family. Помогу выбрать вкусное в 8 ресторанах и оформлю заказ.\n\nНапишите, что хочется, на сколько человек и какой бюджет, например: «азиатское на двоих до 7 000».\n\nСәлеметсіз бе! MK Family-ге қош келдіңіз! Қазақша да жаза аласыз 😊');
 </script>
 </body>
 </html>

@@ -61,7 +61,7 @@ test('казахский диалог без особых букв до зака
     assert.match(c.send(m), /[әғқңөұүі]/, `на «${m}» отвечаем по-казахски`);
   assert.equal(c.orders.length, 0); c.send('арине');
   const o = c.orders[0];
-  assert.deepEqual([o.people, o.address, o.time, o.pay, o.mode, o.zone], [6, 'Маметова жиырма бес, патер уш', '20:00', 'Kaspi', 'delivery', 'city']);
+  assert.deepEqual([o.people, o.address, o.time, o.pay, o.mode, o.zone], [6, 'Маметова 25, патер 3', '20:00', 'Kaspi', 'delivery', 'city']);
   assert.ok(o.notes.includes('без острого')); assert.ok(o.items.length > 1);
 });
 

@@ -78,8 +78,9 @@ export const menu = raw.menu.map((x) => {
     name: caps ? x.name[0] + x.name.slice(1).toLowerCase() : x.name.trim(),
     key: plain(x.name), base: plain(x.name).replace(/ [sml]$/, ''), role, serves: servesOf(x, role), text, description: x.description,
     // Чего нет в названии, но гость так скажет: «Филадельфия» — это ролл, «Шашлык на двоих» — комбо
-    alias: [/^(Роллы|Японская)/.test(x.category) && !/онигири/i.test(x.name) && 'ролл', x.category === 'Комбо' && 'комб', /супчик/i.test(x.name) && 'суп', (x.category === 'Воккер' || /wok/i.test(x.name)) && 'воккер', ...(role === 'bread' ? ['хлеб', 'нан'] : [])].filter(Boolean),
-    nameStems: n.split(/[^a-zа-я0-9]+/).filter(Boolean).map(stem),
+    alias: [/^(Роллы|Японская)/.test(x.category) && !/онигири/i.test(x.name) && 'ролл', x.category === 'Комбо' && 'комб', /супчик/i.test(x.name) && 'суп', /^Фьюз/i.test(x.name) && 'айс', (x.category === 'Воккер' || /wok/i.test(x.name)) && 'воккер', ...(role === 'bread' ? ['хлеб', 'нан'] : [])].filter(Boolean),
+    nameStems: n.replace(/ к супу$/, '').split( // «Гренки к супу» — не суп
+      /[^a-zа-я0-9]+/).filter(Boolean).map(stem),
     textStems: text.split(/[^a-zа-я0-9]+/).filter(Boolean).map(stem),
     proteins: inName.length ? inName : [...new Set([...inDesc, ...proteinsIn(norm(x.composition)), x.main_protein_auto].filter(Boolean))],
     composition: x.composition, grams: x.weight_g || null, size: x.weight_g || sizeOf(x.portion), spicy: x.spiciness === 'острое',

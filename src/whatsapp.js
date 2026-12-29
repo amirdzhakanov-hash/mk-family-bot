@@ -47,7 +47,7 @@ export function metaMessages(body) {
       phoneId: value.metadata?.phone_number_id,
       user: m.from_user_id ?? m.from, // у гостя с именем пользователя Meta не присылает номер
       to: m.from ? { to: m.from } : { recipient: m.from_user_id },
-      text: m.text?.body ?? null,
+      text: m.text?.body ?? null, type: m.type,
       audioId: m.audio?.id ?? m.voice?.id,
     })));
 }
@@ -138,7 +138,7 @@ export function createWhatsApp(talk, env = process.env, send = fetch) {
       if (status === 'failed') fail(`не доставил ответ, код ${errors?.[0]?.code}`); else note(`ответ: ${status}`);
     }
     for (const m of metaMessages(body)) {
-      if (!m.id || !m.user || seen.has(m.id)) continue;
+      if (!m.id || !m.user || seen.has(m.id) || /^(?:reaction|system)$/.test(m.type)) continue; // «👍» под сообщением и смена номера — не вопрос гостя
       remember(m.id, true);
       note(`прислал сообщение, ${m.to.to ? `номер ${m.to.to.slice(0, 2)}…, цифр ${m.to.to.length}` : 'номер скрыт'}`);
       job(m);

@@ -1,24 +1,27 @@
-import test from 'node:test';
+import base from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHmac, randomFillSync } from 'node:crypto';
 import { createWhatsApp, twilioSignature } from '../src/whatsapp.js';
 import { hear } from '../src/voice.js';
 import { handle, newSession } from '../src/bot.js';
-import { at } from './helper.js';
+import { at, chat } from './helper.js';
 
 // Реальные Ogg/Opus в памяти, без записи гостя и обращений к провайдерам.
 const env = {
   FFMPEG_PATH: process.env.FFMPEG_PATH, GROQ_API_KEY: 'test', WA_TOKEN: 'wa', WA_APP_SECRET: 'sig', WA_VERIFY_TOKEN: 'verify',
   PUBLIC_URL: 'https://example.test', TWILIO_ACCOUNT_SID: 'AC123', TWILIO_AUTH_TOKEN: 'tw',
 };
+// Без FFmpeg собрать звук нечем: пропускаем с понятной причиной, а не роняем весь npm test
+const ffmpeg = spawnSync(env.FFMPEG_PATH || 'ffmpeg', ['-version'], { windowsHide: true }).status === 0;
+const test = (name, run) => base(name, { skip: !ffmpeg && 'нужен FFmpeg: установите его или укажите FFMPEG_PATH в .env' }, run);
 function ogg(seconds, silence = false) {
   const input = Buffer.alloc(16000 * 2 * seconds);
   if (!silence) randomFillSync(input);
   return execFileSync(env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-f', 's16le', '-ar', '16000', '-ac', '1',
     '-i', 'pipe:0', '-c:a', 'libopus', '-b:a', '12k', '-f', 'ogg', 'pipe:1'], { input, windowsHide: true });
 }
-const audio = ogg(0.7);
+const audio = ffmpeg && ogg(0.7);
 const media = { provider: 'meta', graph: 'https://graph.facebook.com/v27.0', auth: 'Bearer wa', phoneId: '15', id: '71' };
 const url = 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=71';
 function meta(wa, messages, bad = false) {
@@ -194,4 +197,30 @@ test('Корректор не меняет числа, отрицание или
     ['да?', 'отменить'], ['без лука', 'без сыра'], ['бес донер', 'екі донер'], ['на 19:30', 'на 19:00'], ['на 19:30', 'на 19 30']]) {
     assert.equal((await hear(media, env, api(q, fixed).send)).text, q);
   }
+});
+
+test('вопрос после коррекции не подтверждает заказ даже в длинной фразе', async () => {
+  for (const [raw, fixed] of [
+    ['Да всё верно подтверждаю', 'Да, всё верно, подтверждаю?'],
+    ['Иә бәрі дұрыс растаймын', 'Иә, бәрі дұрыс, растаймын？'],
+    ['Да, спасибо, всё верно', 'Да? Спасибо, всё верно.'],
+  ]) {
+    const c = chat();
+    for (const t of ['Два донера микс', 'Доставка по городу к 18:25, Kaspi', 'нет', 'Тестовая 25']) c.send(t);
+    assert.equal(c.s.pending, 'confirm');
+    const result = await hear(media, env, api(raw, fixed).send);
+    if (/[?？]$/.test(fixed)) {
+      assert.equal(result.text, fixed);
+      c.send(result.text);
+    } else assert.match(result.reply, /Не расслышал/);
+    assert.equal(c.orders.length, 0, raw);
+    assert.equal(c.s.pending, 'confirm');
+  }
+});
+
+test('корректор не угадывает название улицы перед словом «дом» или «көшесі»', async () => {
+  for (const [raw, fixed] of [
+    ['Мира, дом 25', 'Мила, дом 25'], ['Тестовая улица 25', 'Текстовая улица 25'],
+    ['Есіл көшесі 25', 'Еріл көшесі 25'], ['Тестовая, дом двадцать пять', 'Текстовая, дом двадцать пять'],
+  ]) assert.equal((await hear(media, env, api(raw, fixed).send)).text, raw);
 });

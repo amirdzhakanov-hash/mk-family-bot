@@ -11,6 +11,12 @@ const UNAVAILABLE = 'Сейчас голосовой ввод недоступе
 const LIMIT = 'Лимит голосовых временно исчерпан. Напишите текстом.\nДауыстық хабарламалар лимиті уақытша таусылды. Мәтінмен жазыңыз.';
 const NEED_ITEM = 'Какое блюдо вы имеете в виду? Напишите или назовите его.\nҚай тағамды айтып тұрсыз? Атауын айтыңыз немесе жазыңыз.';
 
+// На тишине и шуме Whisper часто «слышит» титры из видео: гость этого не говорил
+const CREDITS = /(?:продолжение следует|субтитр[^.!?\n]*|редактор[^.!?\n]*субтитр[^\n]*|спасибо за (?:просмотр|внимание)|подпис(?:ывайтесь|аться|ывайся)[^.!?\n]*|ставьте лайк[^.!?\n]*|до новых встреч|thank(?:s| you) for watching|subtitles by[^\n]*|amara\.org[^\n]*|[[(♪*]+[^\])♪*]{1,30}[\])♪*]+)[\s.…!]*/giu;
+
+// На шуме Whisper иногда повторяет подсказку, которую мы ему передали: это не слова гостя
+const ECHO = /русский и [қк]аза[қк]ша|заказды, доставка, ба[ғг]асы/iu;
+
 function checkUrl(raw, hosts) {
   const url = new URL(raw);
   if (url.protocol !== 'https:' || url.username || url.password || url.port || !hosts.includes(url.hostname)) throw Error('media host');
@@ -98,12 +104,14 @@ const INSTRUCTIONS = 'Ты корректор расшифровок голос�
 
 // После нормализации чисел и алфавита допускаем лишь небольшие правки внутри слов.
 function safeCorrection(raw, clean) {
-  const tokens = s => norm(numerals(s, detectLang(s))).match(/\d+(?:[.:,/-]\d+)*|\p{L}+|[?？]/gu) ?? [];
+  const tokens = s => norm(numerals(s, detectLang(s))).replaceAll('？', '?').match(/\d+(?:[.:,/-]\d+)*|\p{L}+|\?/gu) ?? [];
   const before = tokens(raw), after = tokens(clean);
+  const address = before.some(t => /^(?:адрес|мекенжай|ул|улица|проспект|мкр|микрорайон|дом|д|уй|кошеси|дангылы)$/.test(t));
   const fixed = /^\d|^(?:нельзя|емес|керек|один|одну|отмен|подтвер|аллерг|болмай|тарт|удал|убер|коспа|косы|добав|неостр)|(?:сыз|сиз)$/;
   return before.length === after.length && before.every((a, i) => {
     const b = after[i];
     if (a === b) return true;
+    if (address || /^\d/.test(before[i + 1] ?? '')) return false; // «Тестовая 25» и «Мира, дом 25»
     if (Math.min(a.length, b.length) < 4 || fixed.test(a) || fixed.test(b)) return false;
     let j = 0;
     while (a[j] === b[j]) j++;
@@ -126,6 +134,10 @@ async function correct(text, env, send) {
   if (fixed.status === 'need_item') return { reply: NEED_ITEM };
   if (fixed.status !== 'ok' || !fixed.text?.trim()) return { reply: REPEAT };
   const clean = fixed.text.trim();
+  // Если корректор услышал вопрос, исходное «да» нельзя передавать как согласие.
+  if (/[?？]/.test(clean) && !/[?？]/.test(text)) {
+    return clean.length <= 600 && safeCorrection(text + '?', clean) ? { text: clean } : { reply: REPEAT };
+  }
   if (clean.length > 600 || !safeCorrection(text, clean)) return { text };
   return { text: clean };
 }
@@ -145,8 +157,8 @@ export async function hear(media, env, send) {
     // Для Whisper словарь передаём в prompt, оставляя автоопределение языка.
     form.append('prompt', 'MK Family, Актобе. Русский и қазақша. ' + KEYWORDS.join(', '));
     const result = await groq(send, env.GROQ_API_KEY, 'audio/transcriptions', form, 30000);
-    const text = result.text?.trim();
-    if (!text || !/[\p{L}\d]/u.test(text) ||
+    const text = result.text?.replace(CREDITS, ' ').replace(/\s+/g, ' ').trim();
+    if (!text || !/[\p{L}\d]/u.test(text) || ECHO.test(text) ||
         result.segments?.some(s => s.text?.trim() && (s.avg_logprob < -1 || s.no_speech_prob > 0.8)))
       return { reply: REPEAT };
     if (text.length > 600) return { reply: 'Разделите сообщение на несколько коротких фраз.\nХабарламаны қысқа бөліктерге бөліңіз.' };

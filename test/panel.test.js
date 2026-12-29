@@ -24,3 +24,10 @@ test('панель: заказы, частые запросы и чего не �
   assert.equal(full.questions[0].guest, 'st-5', 'вопрос можно связать с гостем'); assert.equal(full.orders[0].guest, '1a2b');
   assert.doesNotMatch(readFileSync(join(process.env.DATA_DIR, 'requests.json'), 'utf8') + readFileSync(join(process.env.DATA_DIR, 'orders.json'), 'utf8'), /123.?45.?67/, 'телефоны не храним');
 });
+
+test('страницы не объявляют имён, занятых браузером: из-за «const top» панель вечно показывала «Загружаю…»', () => {
+  for (const page of ['index.html', 'operator.html']) {
+    const code = readFileSync(new URL(`../public/${page}`, import.meta.url), 'utf8').match(/<script>([\s\S]*)<\/script>/)[1];
+    assert.doesNotMatch(code, /^(?:const|let|class|function) (?:[^;\n]*?, )?(?:top|window|document|location)(?= ?[=({])/m, page);
+  }
+});

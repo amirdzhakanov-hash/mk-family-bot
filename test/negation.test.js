@@ -36,7 +36,7 @@ test('«не меняй…» сохраняет поле, «не X, а Y» бе�
   for (const [m, pay] of [['не наличными, а картой', 'card'], ['қолма-қол емес, картамен', 'card'], ['не картой, а наличными', 'cash']]) same(READY, m, { pay });
   for (const m of ['нет, адрес Мира 17', 'дұрыс емес, мекенжай Мира 17']) same(READY, m, { address: 'Мира 17' });
   for (const [m, mode] of [['не доставка', 'pickup'], ['не хочу доставку', 'pickup'], ['жеткізу керек емес', 'pickup'], ['не самовывоз', 'delivery'], ['самовывоз не подходит', 'delivery'], ['не сам заберу, а доставка', 'delivery']]) assert.equal(say([...DRINKS, 'да'], m).o.mode, mode, m);
-  assert.equal(say(READY, 'не доставка, а самовывоз').o.mode, 'pickup'); assert.match(say(READY, 'не завтра, а сегодня').r, /К какому времени/);
+  assert.equal(say(READY, 'не доставка, а самовывоз').o.mode, 'pickup'); assert.match(say(READY, 'не завтра, а сегодня').r, /Время: 18:25/); assert.match(say(READY, 'не сегодня').r, /На какой день и время/);
 });
 
 test('запрет удаления и новое количество', () => {

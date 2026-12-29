@@ -34,7 +34,7 @@ ol{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-betw
 const $ = (id) => document.getElementById(id), money = (n) => n.toLocaleString('ru-RU') + ' ₸';
 const el = (tag, text, cls = '') => { const e = document.createElement(tag); e.textContent = text; e.className = cls; return e; };
 let key = '', data = null;
-const top = (id, rows) => $(id).replaceChildren(...(rows.length ? rows.map(([text, n]) => { const li = el('li', ''); li.append(el('span', text), el('b', n)); return li; }) : [el('li', 'Пока пусто')]));
+const fill = (id, rows) => $(id).replaceChildren(...(rows.length ? rows.map(([text, n]) => { const li = el('li', ''); li.append(el('span', text), el('b', n)); return li; }) : [el('li', 'Пока пусто')]));
 function order(o) {
   const a = el('article', `Тестовый заказ № ${o.id}, ${o.restaurant} (${o.channel}${o.guest ? `, гость ${o.guest}` : ''})\n${o.items.map((i) => `${i.qty} × ${i.name}${i.portion ? ` ${i.portion}` : ''}, ${money(i.price)}`).join('\n')}\nСумма блюд: ${money(o.total)}${o.people ? `, гостей: ${o.people}` : ''}\n${o.mode === 'delivery' ? `Доставка ${o.zone === 'suburb' ? 'за город' : 'по городу'}: ${o.address}. Курьер: ${o.freeDelivery ? 'бесплатно' : 'назвать цену гостю'}` : `Самовывоз: ${o.address}`}\nВремя: ${o.time}. Оплата: ${o.pay} (тестовая)`);
   if (o.notes.length) a.append(el('div', o.notes.join('; '), 'warn'));
@@ -43,7 +43,7 @@ function order(o) {
 function draw() {
   const list = data.orders.filter((o) => !$('r').value || o.restaurant === $('r').value);
   $('sum').textContent = list.length ? `Заказов: ${list.length}, на сумму ${money(list.reduce((s, o) => s + o.total, 0))}` : 'Заказов пока нет.';
-  $('orders').replaceChildren(...list.map(order)); top('wish', data.wish); top('missing', data.missing);
+  $('orders').replaceChildren(...list.map(order)); fill('wish', data.wish); fill('missing', data.missing);
   $('questions').replaceChildren(...(data.full ? data.questions.map((q) => el('article', `${new Date(q.at).toLocaleString('ru-RU')}, гость ${q.guest}\n${q.text}`, 'warn')) : [el('p', data.questions ? `Вопросов: ${data.questions}. Текст виден с ключом оператора.` : 'Вопросов нет.', 'muted')]));
 }
 async function load() {
@@ -60,7 +60,7 @@ async function load() {
 }
 for (const name of ['Taksim Fast Food', 'Wok Point', 'Friday', 'NAN Cakes&Bakes', 'AFSONA', 'Afsona Family', 'Sarqyt', "Traveler's Coffee"]) $('r').append(el('option', name));
 $('r').onchange = () => data && draw();
-document.querySelector('form').onsubmit = (e) => { e.preventDefault(); key = $('k').value; load(); };
+document.querySelector('form').onsubmit = (e) => { e.preventDefault(); key = $('k').value.replace(/[^ -~]/g, '?'); load(); }; // кириллицу заголовок не передаёт: пусть сервер ответит «неверный ключ», а не «нет связи»
 load(); setInterval(load, 5000);
 </script>
 </body>

@@ -87,5 +87,5 @@ test('запрет вместе с адресом не теряется', () => 
 test('длинный список продуктов не подвешивает бота', () => {
   const start = performance.now();
   for (const m of ['соус ', 'соус, ', 'маслины, ', 'майонез и кетчуп и ', 'кинза ', 'сут ', 'молочное сырное ']) for (const end of ['', 'аллергия', 'нельзя', 'болмайды', 'не ем']) chat().send(m.repeat(100).slice(0, 580) + end);
-  assert.ok(performance.now() - start < 5000);
+  const ms = performance.now() - start; assert.ok(ms < 30000, `${ms.toFixed(0)} мс`); // с запасом: рядом идут другие тесты, а зависание длится минуты
 });

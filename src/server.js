@@ -1,7 +1,8 @@
-// HTTP-сервер: веб-чат, WhatsApp и панель ресторана. Логика диалога целиком в bot.js.
+// HTTP-сервер: веб-чат, WhatsApp и панель ресторана.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { handle, newSession } from './bot.js';
+import { advice } from './ai.js';
 import { panel, saveAsk, saveOrder } from './orders.js';
 import { toLocal } from './time.js';
 import { createWhatsApp, sameSecret } from './whatsapp.js';
@@ -18,6 +19,14 @@ function talk(user, text) {
   const s = old && now - old.at < FORGET_AFTER ? old.s : { ...newSession(), greeted: user.startsWith('web:') }; // страница веб-чата уже поздоровалась
   sessions.delete(user); sessions.set(user, { s, at: now }); // самый свежий — в конец
   if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
+  if (process.env.AI_TEXT === 'on') {
+    try {
+      const reply = advice(s, text, now);
+      if (reply) return reply;
+    } catch {
+      console.error('Пропускаю локальную подсказку, продолжаю обычный диалог');
+    }
+  }
   return handle(s, text, now, (order) => saveOrder(order, user), (kind, what) => saveAsk(kind, what, user));
 }
 const wa = createWhatsApp(talk);

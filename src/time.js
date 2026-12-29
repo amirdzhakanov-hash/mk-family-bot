@@ -7,11 +7,11 @@ const pad = (n) => String(n).padStart(2, '0');
 export const clock = (t) => `${pad(Math.floor((t % DAY) / 60))}:${pad(t % 60)}`;
 export const dayOf = (t) => Math.floor(t / DAY);
 export const weekday = (day) => (day + 3) % 7; // понедельник — 0
+export const dateOf = (t) => { const d = new Date(t * 60000); return `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}`; };
 export function when(t, now, lang) {
   const d = dayOf(t) - dayOf(now);
   if (d === 0) return clock(t);
-  const date = new Date(t * 60000);
-  const dm = `${pad(date.getUTCDate())}.${pad(date.getUTCMonth() + 1)}`, week = (lang === 'kk' ? 'дс сс ср бс жм сб жс' : 'пн вт ср чт пт сб вс').split(' ')[weekday(dayOf(t))];
+  const dm = dateOf(t), week = (lang === 'kk' ? 'дс сс ср бс жм сб жс' : 'пн вт ср чт пт сб вс').split(' ')[weekday(dayOf(t))];
   return `${d === 1 ? `${lang === 'kk' ? 'ертең' : 'завтра'} (${dm})` : `${dm} (${week})`}${lang === 'kk' ? '' : ' в'} ${clock(t)}`;
 }
 
@@ -55,4 +55,6 @@ export function earliest(rest, mode, now, from = 0, branch) {
 export const servesNow = (rest, mode, now) => { const t = earliest(rest, mode, now); return t != null && t <= now + LEAD + 5; };
 /** Возьмёт ли ресторан заказ: к названному часу, в названный день, а если время не названо — сейчас. */
 export const takes = (rest, mode, { at, from }, now) => (at ? canServe(rest, mode, at, now) : from ? (earliest(rest, mode, now, from) ?? Infinity) < from + DAY : servesNow(rest, mode, now));
+/** Открыт ли сейчас хотя бы один филиал: ночная смена началась вчера. */
+export const isOpen = (rest, now) => restByName.get(rest).branches.some((b) => [0, DAY].some((d) => now % DAY + d >= b.open && now % DAY + d < b.close));
 export const hoursText = (rest) => restByName.get(rest).branches.map((b) => `${b.opens}–${b.closes}${restByName.get(rest).branches.length > 1 ? ` (${b.address})` : ''}`).join(', ');

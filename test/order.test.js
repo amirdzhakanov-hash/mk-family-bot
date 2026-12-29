@@ -117,7 +117,7 @@ test('каждому по порции, пожелание к одной пор�
   ]) { const t = talk(m); assert.equal(t.cart, cart, m); assert.doesNotMatch(t.r, /не наш[её]л|табылмады/, m); }
   assert.equal(talk('3 донера микс', 'и каждому по коле').cart, '3×Донер микс, 3×Кока-Кола');
   const { c, cart } = talk('На двоих два донера микс, один без лука, второй без соуса'); assert.equal(cart, '2×Донер микс');
-  assert.deepEqual([c.s.want.some, c.s.order.notes], [[{ n: 1, key: 'onion' }], ['второй без соуса']]);
+  assert.deepEqual([c.s.want.some, c.s.order.notes], [undefined, ['один без лука, второй без соуса']]); // какой порции что, оператор видит одной строкой
 });
 
 test('вопрос посреди заказа: отвечаем, но ничего не добавляем и не отправляем', () => {
